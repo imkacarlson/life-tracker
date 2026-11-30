@@ -11,7 +11,7 @@
 
 import { ESPN_HOST, ESPN_USER_AGENT } from '../_shared/espnParams.ts'
 import type { Team } from './espn.ts'
-import { type MarketOdds, fetchStageMarkets, pickOdds } from './kalshi.ts'
+import { type MarketOdds, startOddsLookup } from './kalshi.ts'
 
 /**
  * One request's cap. All the requests run in parallel, so this is also the
@@ -350,11 +350,12 @@ export async function fetchTeamContext(
   const standingsUrl =
     `${ESPN_HOST}/apis/v2/sports/${team.sport}/${team.league}/standings` + (level ? `?level=${level}` : '')
 
-  const [standingsJson, scheduleJson, teamJson, stageMarkets] = await Promise.all([
+  const lookupOdds = startOddsLookup(team.league)
+
+  const [standingsJson, scheduleJson, teamJson] = await Promise.all([
     getJson(standingsUrl),
     getJson(`${base}/schedule`),
     getJson(base),
-    fetchStageMarkets(team.league),
   ])
 
   // The schedule only lists the current season type, so a playoff game can be
@@ -365,8 +366,8 @@ export async function fetchTeamContext(
     parseNextGame((teamJson as any)?.team?.nextEvent, team.league, team.espn_team_id, now, gameId)
 
   const espnTeam = (teamJson as any)?.team
-  const marketOdds = stageMarkets
-    ? pickOdds(stageMarkets, team.league, {
+  const marketOdds = lookupOdds
+    ? await lookupOdds({
         abbreviation: typeof espnTeam?.abbreviation === 'string' ? espnTeam.abbreviation : null,
         location: typeof espnTeam?.location === 'string' ? espnTeam.location : null,
       })

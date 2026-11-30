@@ -109,28 +109,35 @@ export function findTeamMarket(markets: unknown, league: string, team: TeamKey):
   return undefined
 }
 
+/** Loads one stage's open markets by its index in KALSHI_STAGES. Null on failure. */
+export type StageLoader = (stageIndex: number) => Promise<unknown | null>
+
 /**
- * Pick the stage to show from each stage's open markets (same order as
- * KALSHI_STAGES). Skips clinched stages; if every stage is clinched, shows
- * the last one at 100%.
+ * The odds for the next round the team has not clinched. Stages are fetched
+ * one at a time and the search stops at the first one still in doubt, so on
+ * most days this is a single request. Later rounds are only looked at once
+ * the earlier one is locked up (99%+) or already settled.
+ *
+ * A team with no open market in a stage (the market settled, or it is not
+ * listed yet) moves on to the next stage. If every stage is clinched, the
+ * last clinched one shows at 100%.
  */
-export function pickOdds(
-  stageMarkets: (unknown | null)[],
+export async function pickOdds(
   league: string,
   team: TeamKey,
-): MarketOdds | null {
+  loadStage: StageLoader,
+): Promise<MarketOdds | null> {
   const stages = KALSHI_STAGES[league]
   if (!stages) return null
 
   let clinchedLabel: string | null = null
   for (let i = 0; i < stages.length; i++) {
-    const market = findTeamMarket(stageMarkets[i], league, team)
+    const markets = await loadStage(i)
+    // A failed request: stop rather than keep hitting Kalshi.
+    if (markets === null) break
+    const market = findTeamMarket(markets, league, team)
     const p = market ? marketProbability(market) : null
-    if (p === null) {
-      // A later stage with no market (not listed yet) ends the search; the
-      // earlier clinched stage, if any, is the honest answer.
-      break
-    }
+    if (p === null) continue
     if (p >= CLINCHED) {
       clinchedLabel = stages[i].label
       continue
@@ -160,9 +167,16 @@ async function getOpenMarkets(series: string): Promise<unknown | null> {
   }
 }
 
-/** Every stage's open markets for a league, fetched in parallel. Never throws. */
-export async function fetchStageMarkets(league: string): Promise<(unknown | null)[] | null> {
+/**
+ * Start a league's odds lookup. The first stage's request goes out now, so it
+ * runs in parallel with the ESPN requests; call the returned function once the
+ * team's ESPN abbreviation and location are known. Null for leagues Kalshi
+ * does not cover. Never throws.
+ */
+export function startOddsLookup(league: string): ((team: TeamKey) => Promise<MarketOdds | null>) | null {
   const stages = KALSHI_STAGES[league]
   if (!stages) return null
-  return Promise.all(stages.map((s) => getOpenMarkets(s.series)))
+  const first = getOpenMarkets(stages[0].series)
+  return (team) =>
+    pickOdds(league, team, (i) => (i === 0 ? first : getOpenMarkets(stages[i].series)))
 }
