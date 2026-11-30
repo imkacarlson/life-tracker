@@ -147,6 +147,34 @@ describe('parseStandings', () => {
     expect(s.rows.map((r) => r.name)).toEqual(['Rutgers', 'Indiana', 'Iowa'])
   })
 
+  it('shows the NFL division, named in full, with the wild-card line under 1st', () => {
+    // ESPN /standings?level=3, NFC East on 2026-11-29: division abbreviation is
+    // just "EAST", seeds are conference seeds, gamesBehind is within the division.
+    const json = {
+      children: [{
+        name: 'National Football Conference', abbreviation: 'NFC',
+        children: [{
+          name: 'NFC East', abbreviation: 'EAST',
+          standings: { entries: [
+            entry('21', 'Eagles', { playoffSeed: 12, wins: 4, losses: 7, ties: 0, gamesBehind: '3.5' }),
+            entry('19', 'Giants', { playoffSeed: 3, wins: 7, losses: 3, ties: 1, gamesBehind: '-' }),
+            entry('6', 'Cowboys', { playoffSeed: 11, wins: 5, losses: 7, ties: 0, gamesBehind: '3' }),
+            entry('28', 'Commanders', { playoffSeed: 10, wins: 5, losses: 5, ties: 1, gamesBehind: '2' }),
+          ] },
+        }],
+      }],
+    }
+    const s = parseStandings(json, 'nfl', '28', null)!
+    expect(s.groupLabel).toBe('NFC East')
+    expect(s.groupName).toBe('NFC East')
+    expect(s.rows.map((r) => r.name)).toEqual(['Giants', 'Commanders', 'Cowboys', 'Eagles'])
+    expect(s.ourRank).toBe(2)
+    expect(s.gamesBack).toBe('2')
+    expect(s.rows[1].record).toBe('5–5–1')
+    expect(s.cutLines).toEqual([{ afterRank: 1, label: 'Wild card hunt', kind: 'zone' }])
+    expect(s.legend).toBe('Division winner makes it')
+  })
+
   it('returns null when the team is not in any group', () => {
     expect(parseStandings(nbaEast(), 'nba', 'nope', null)).toBeNull()
     expect(parseStandings(null, 'nba', '27', null)).toBeNull()

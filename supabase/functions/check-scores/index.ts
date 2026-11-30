@@ -665,7 +665,7 @@ async function finishGame(
 
 /**
  * Everything the email card needs beyond the score: ESPN standings and next
- * game, Gemini's odds and news, and last email's odds for the ▲▼ change.
+ * game, playoff odds (Kalshi, else Gemini), news, and last email's odds for the ▲▼ change.
  *
  * Best-effort throughout. Each failure only removes a section from the card;
  * none of it can stop the email.
@@ -684,7 +684,7 @@ async function gatherCardData(
 
   const [context, previous] = await Promise.all([
     skipEspn
-      ? Promise.resolve({ standings: null, nextGame: null })
+      ? Promise.resolve({ standings: null, nextGame: null, marketOdds: null })
       : fetchTeamContext(team, game.espnGameId, lastOpponentId(team, game), new Date()),
     supabase
       .from('score_history')
@@ -697,8 +697,22 @@ async function gatherCardData(
       .maybeSingle(),
   ])
 
+  // Kalshi's market price beats Gemini's searched number. Saved back into
+  // ai_summary so the next email's ▲▼ change compares market to market.
+  let insight = parseInsight(aiSummary)
+  const market = context.marketOdds ?? null
+  if (market) {
+    insight = { playoff_odds_pct: market.pct, news: insight?.news ?? null }
+    const { error: saveError } = await supabase
+      .from('score_history')
+      .update({ ai_summary: JSON.stringify(insight) })
+      .eq('id', scoreHistoryId)
+    if (saveError) console.error('Could not save market odds:', saveError.message)
+  }
+
   return {
-    insight: parseInsight(aiSummary),
+    insight,
+    oddsLabel: market?.label,
     previousOddsPct: parseInsight(previous.data?.ai_summary)?.playoff_odds_pct ?? null,
     context,
   }

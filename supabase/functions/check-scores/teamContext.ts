@@ -11,9 +11,10 @@
 
 import { ESPN_HOST, ESPN_USER_AGENT } from '../_shared/espnParams.ts'
 import type { Team } from './espn.ts'
+import { type MarketOdds, fetchStageMarkets, pickOdds } from './kalshi.ts'
 
 /**
- * One request's cap. All three requests run in parallel, so this is also the
+ * One request's cap. All the requests run in parallel, so this is also the
  * most the card can add to one email's send time. Kept short because the edge
  * worker is killed at 150s and the run budget in index.ts assumes ~30s of
  * non-Gemini work.
@@ -74,6 +75,8 @@ export type NextGame = {
 export type TeamContext = {
   standings: Standings | null
   nextGame: NextGame | null
+  /** Playoff odds from Kalshi, when the league has a market. Beats Gemini's. */
+  marketOdds?: MarketOdds | null
 }
 
 // --- Per-league rules -------------------------------------------------------
@@ -103,9 +106,11 @@ const LEAGUE_RULES: Record<string, LeagueRule> = {
     usesPoints: true,
     recordThird: 'otLosses',
   },
+  // NFL shows the team's division (see STANDINGS_LEVEL): the winner is in,
+  // everyone else chases a wild card.
   nfl: {
-    cutLines: [{ afterRank: 7, label: 'Out', kind: 'out' }],
-    legend: 'Top 7 make it',
+    cutLines: [{ afterRank: 1, label: 'Wild card hunt', kind: 'zone' }],
+    legend: 'Division winner makes it',
     usesPoints: false,
     recordThird: 'ties',
   },
@@ -133,6 +138,16 @@ const COLLEGE_RULE: LeagueRule = {
 }
 
 const ruleFor = (league: string): LeagueRule => LEAGUE_RULES[league] ?? COLLEGE_RULE
+
+/**
+ * ESPN's standings `level` per league, where the default (conference) is not
+ * what the card wants. level=3 splits the NFL into its eight divisions, and
+ * gamesBehind is then games behind the division leader.
+ */
+const STANDINGS_LEVEL: Record<string, number> = { nfl: 3 }
+
+/** Leagues whose group name already says it all ("NFC East"), so the tile uses it. */
+const FULL_NAME_LABEL = new Set(['nfl'])
 
 // --- Standings parsing ------------------------------------------------------
 
@@ -175,6 +190,8 @@ function buildRecord(entry: any, rule: LeagueRule): string {
 
 /** Short tile label for a group: "East", "AFC", "NL", "Big Ten", "NWSL". */
 function groupShortLabel(group: any, league: string): string {
+  // NFL division abbreviations are just "EAST"; "NFC East" is clearer.
+  if (FULL_NAME_LABEL.has(league) && typeof group?.name === 'string' && group.name) return group.name
   if (typeof group?.shortName === 'string' && group.shortName) return group.shortName
   const abbr = typeof group?.abbreviation === 'string' ? group.abbreviation : ''
   // NWSL's "abbreviation" is the season year; college's is a slug like "big10".
@@ -329,10 +346,15 @@ export async function fetchTeamContext(
 
   // The team endpoint is only a fallback, but fetching it up front keeps the
   // worst case at one timeout instead of two.
-  const [standingsJson, scheduleJson, teamJson] = await Promise.all([
-    getJson(`${ESPN_HOST}/apis/v2/sports/${team.sport}/${team.league}/standings`),
+  const level = STANDINGS_LEVEL[team.league]
+  const standingsUrl =
+    `${ESPN_HOST}/apis/v2/sports/${team.sport}/${team.league}/standings` + (level ? `?level=${level}` : '')
+
+  const [standingsJson, scheduleJson, teamJson, stageMarkets] = await Promise.all([
+    getJson(standingsUrl),
     getJson(`${base}/schedule`),
     getJson(base),
+    fetchStageMarkets(team.league),
   ])
 
   // The schedule only lists the current season type, so a playoff game can be
@@ -342,7 +364,16 @@ export async function fetchTeamContext(
     parseNextGame((scheduleJson as any)?.events, team.league, team.espn_team_id, now, gameId) ??
     parseNextGame((teamJson as any)?.team?.nextEvent, team.league, team.espn_team_id, now, gameId)
 
+  const espnTeam = (teamJson as any)?.team
+  const marketOdds = stageMarkets
+    ? pickOdds(stageMarkets, team.league, {
+        abbreviation: typeof espnTeam?.abbreviation === 'string' ? espnTeam.abbreviation : null,
+        location: typeof espnTeam?.location === 'string' ? espnTeam.location : null,
+      })
+    : null
+
   return {
+    marketOdds,
     standings: standingsJson
       ? parseStandings(standingsJson, team.league, team.espn_team_id, lastOpponentId)
       : null,

@@ -118,6 +118,14 @@ describe('buildCardHtml', () => {
     expect(html).not.toContain('Playoffs')
   })
 
+  it('labels the odds tile with the market stage', () => {
+    const data = full()
+    data.oddsLabel = 'Make QF'
+    const html = buildCardHtml(WIZARDS, GAME, data)
+    expect(html).toContain('Make QF')
+    expect(html).not.toContain('Playoffs')
+  })
+
   it('falls back to games back when there are no odds', () => {
     const data = full()
     data.insight = { playoff_odds_pct: null, news: 'x' }
