@@ -4,7 +4,7 @@
 //   [ Record | Rank | Playoff odds   ]
 //   [ Next game ............ logo + Home/Away ]
 //   [ News (one line from Gemini)    ]
-//   [ Conference standings table     ]
+//   [ Standings table (division for the NFL, else conference) ]
 //
 // Email-safe on purpose: tables and inline styles only. Gmail strips <svg>,
 // <script> and most <style> rules, so every bar and chip is a table cell or a
@@ -17,8 +17,10 @@ import type { Insight } from './summary.ts'
 import type { NextGame, Standings, TeamContext } from './teamContext.ts'
 
 export type CardData = {
-  /** Playoff odds and news from Gemini, if it answered. */
+  /** Playoff odds and news: Kalshi's odds when there is a market, else Gemini's. */
   insight: Insight | null
+  /** Tile label for the odds, e.g. "Make QF". Defaults to "Playoffs". */
+  oddsLabel?: string
   /** Odds from this team's previous email, for the ▲▼ change. */
   previousOddsPct: number | null
   context: TeamContext
@@ -199,7 +201,7 @@ function buildTiles(
       sub = delta === 0 ? 'No change' : `${delta > 0 ? '▲' : '▼'} ${Math.abs(delta)} pts`
       subColor = delta > 0 ? C.win : delta < 0 ? C.loss : C.muted
     }
-    tiles.push({ label: 'Playoffs', value: `${odds}%`, barPct: odds, sub, subColor })
+    tiles.push({ label: data.oddsLabel ?? 'Playoffs', value: `${odds}%`, barPct: odds, sub, subColor })
   } else if (standings?.points) {
     tiles.push({ label: 'Points', value: standings.points })
   } else if (standings?.gamesBack) {
