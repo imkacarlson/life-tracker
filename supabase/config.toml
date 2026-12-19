@@ -42,3 +42,10 @@ enabled = true
 # Auth is the webhook secret-token header + a Telegram user-ID allowlist.
 verify_jwt = false
 entrypoint = "./functions/telegram-bot/index.ts"
+
+[functions.agent-reader]
+enabled = true
+# Dedicated, revocable bearer keys. The handler checks the key via the
+# service-only RPC before returning any data. User JWTs are not agent keys.
+verify_jwt = false
+entrypoint = "./functions/agent-reader/index.ts"
