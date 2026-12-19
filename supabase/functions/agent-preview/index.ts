@@ -22,8 +22,9 @@ Deno.serve(req => handlePreview(req, {
     return data
   },
   async fetchPages(hash, _op, pageId) {
-    const { data, error } = await db.rpc('agent_reader_fetch', {
+    const { data, error } = await db.rpc('agent_page_fetch', {
       p_hash: hash, p_operation: 'read', p_page: pageId,
+      p_query: null, p_offset: 0,
     })
     if (error) throw error
     return data

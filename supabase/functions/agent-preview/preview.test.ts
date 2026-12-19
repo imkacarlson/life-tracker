@@ -23,9 +23,25 @@ const move = { action: 'move', id: id(1), anchor: id(3), position: 'after' }
 const strike = { action: 'strike', id: id(1), enabled: true }
 const edit = { action: 'replace', id: id(1), find: 'trip', replacement: 'vacation' }
 const schema = getSchema(renderExtensions)
+const insert = { action:'insert', id:'10000000-0000-4000-8000-000000000090', position:'end', text:'Example' }
 const apply = (changes: unknown, source = doc) => propose(source, parseChanges(changes))
 
 describe('proposals', () => {
+  it('adds to an empty page, a list or a regular page and rejects ambiguous inserts', () => {
+    const added = apply([insert], {type:'doc'})
+    schema.nodeFromJSON(added).check()
+    expect(added.content![0].content![0].text).toBe('Example')
+    expect(() => apply([insert],added)).toThrow('duplicate')
+    const next = {...insert,id:'10000000-0000-4000-8000-000000000091',position:'before',anchor:insert.id}
+    expect(apply([next],added).content![0].attrs?.id).toBe(next.id)
+    for (const position of ['before','after','inside']) {
+      const output = apply([{...insert,position,anchor:id(3)}])
+      schema.nodeFromJSON(output).check()
+      expect(JSON.stringify(output)).toContain(insert.text)
+    }
+    expect(() => apply([{...insert,position:'before'}])).toThrow('invalid_insert')
+    expect(() => apply([{...insert,html:'unsafe'}])).toThrow('invalid_insert')
+  })
   it('moves nested bullets intact and preserves the source', () => {
     const result = apply([move])
     expect(result.content![0].content![1]).toEqual(doc.content![0].content![0])
@@ -87,6 +103,18 @@ function setup() {
 }
 
 describe('preview API', () => {
+  it('binds an inserted line to the same destination through preview and approval', async () => {
+    const deps = setup()
+    const data = {...batch,changes:[insert]}
+    const {entries,preview_id,expires_at} = await (await handlePreview(request(data),deps)).json()
+    expect(entries[0].before).toBeNull()
+    expect(entries[0].after.content[0].text).toBe('Example')
+    const body = {...data,preview_id,expires_at}
+    expect((await handlePreview(request(body,'preview.png'),deps)).status).toBe(200)
+    deps.fetchPages.mockResolvedValueOnce({status:200,pages:[{...page,title:'Renamed'}]})
+    expect((await handlePreview(request({...body,approved:true},'commit'),deps)).status).toBe(409)
+    expect(deps.record).toHaveBeenCalledTimes(1)
+  })
   it('supports key rotation, separate configuration and missing-secret rejection', async () => {
     const renderer = 'r'.repeat(64)
     const derived = await signingSecret(undefined, renderer)

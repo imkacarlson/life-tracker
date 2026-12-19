@@ -3,7 +3,7 @@ import { findPlacementPath } from '../_shared/sectionTitle.ts'
 import { locate, InvalidChange } from './changes.ts'
 
 function label(node?: Node) {
-  const p = node?.type === 'paragraph' ? node : node?.content?.[0]
+  const p = node?.type === 'paragraph' || node?.type === 'heading' ? node : node?.content?.[0]
   const text = p?.content?.map(n => n.text ?? '').join('').trim()
   if (!text) return ''
   return text.length > 85 ? text.slice(0,82) + '…' : text
@@ -37,8 +37,10 @@ function excerpt(doc: Node, id: string) {
   }
 }
 
-export function summarize(before: Node, after: Node, ids: string[]) {
-  return [...new Set(ids)].map(id => ({ id, before: excerpt(before,id), after: excerpt(after,id) }))
+export function summarize(before: Node, after: Node, ids: string[], inserted: Set<string>) {
+  return [...new Set(ids)].map(id => ({
+    id, before: inserted.has(id) ? null : excerpt(before,id), after: excerpt(after,id),
+  }))
 }
 
 // Resolve the destination after moves, even when the heading is above the crop.

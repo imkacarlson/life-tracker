@@ -8,9 +8,14 @@ export type Node = {
 
 export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 export type Operation = 'me' | 'list' | 'read' | 'search'
-export type Page = { id: string; title: string; updated_at: string; content: Node | null }
-export type FetchPages = (hash: string, operation: Operation, pageId: string | null) =>
-  Promise<{ status: number; pages?: Page[] }>
+export type Page = {
+  id: string; title: string; updated_at: string; content: Node | null
+  notebook_id?: string; notebook_title?: string; section_id?: string; section_title?: string
+  is_tracker_page?: boolean
+}
+export type FetchPages = (hash: string, operation: Operation, pageId: string | null,
+  options?: { query: string | null; offset: number }) =>
+  Promise<{ status: number; pages?: Page[]; scope?: string; access?: string; next_offset?: number | null }>
 
 export async function readerHash(req: Request) {
   const auth = req.headers.get('authorization')

@@ -33,27 +33,40 @@ export async function handle(req: Request, fetchPages: FetchPages): Promise<Resp
   const id = operation === 'read' ? path.slice(7).toLowerCase() : null
   const query = url.searchParams.get('q')?.trim() ?? ''
   const params = [...url.searchParams.keys()]
-  if (operation === 'search'
-    ? params.length !== 1 || !query || query.length > 120
-    : params.length !== 0) return json({ error: 'invalid_query' }, 400)
+  const listing = operation === 'list' || operation === 'search'
+  const offset = url.searchParams.get('offset') ?? '0'
+  if (new Set(params).size !== params.length || params.some(p => !listing || !['q','offset'].includes(p)) ||
+      !/^(0|[1-9]\d{0,8})$/.test(offset) || query.length > 120 || query.includes('\0') ||
+      (!query && (operation === 'search' || params.includes('q')))) return json({ error: 'invalid_query' }, 400)
 
   try {
-    const { status, pages } = await fetchPages(hash, operation, id)
+    const result = listing
+      ? await fetchPages(hash, operation, id, { query: query || null, offset: Number(offset) })
+      : await fetchPages(hash, operation, id)
+    const { status, pages } = result
     if (status === 401) return json({ error: 'unauthorized' }, 401)
     if (status === 404) return json({ error: 'not_found' }, 404)
     if (status === 429) return json({ error: 'rate_limited' }, 429)
     if (status !== 200 || !Array.isArray(pages)) throw new Error()
-    if (operation === 'me') return json({ access: 'read_only', scope: 'current_tracker_and_scratchpad' })
-    if (pages.length !== (id ? 1 : 2)) throw new Error()
-    const summary = ({ id, title, updated_at }: Page) => ({ id, title, updated_at })
-    if (operation === 'list') return json({ pages: pages.map(summary) })
+    const all = result.scope === 'all_pages'
+    if (operation === 'me') return json({ access: result.access ?? 'read_only',
+      scope: all ? 'all_pages' : 'current_tracker_and_scratchpad' })
+    if (id ? pages.length !== 1 : !all && pages.length !== 2) throw new Error()
+    const summary = ({ id, title, updated_at, notebook_id, notebook_title, section_id, section_title,
+      is_tracker_page }: Page) => ({ id, title, updated_at, notebook_id, notebook_title, section_id,
+        section_title, is_tracker_page })
+    const pagination = all ? { next_offset: result.next_offset ?? null } : {}
+    const needle = query.toLowerCase()
+    if (operation === 'list') {
+      const matches = all ? pages : pages.filter(p => p.title.toLowerCase().includes(needle)).slice(Number(offset))
+      return json({ pages: matches.map(summary), ...pagination })
+    }
     const documents = pages.map(page => {
       if (!page.content || page.content.type !== 'doc' || (id && page.id !== id)) throw new Error()
       return { ...summary(page), blocks: readBlocks(page.content) }
     })
     if (operation === 'read') return json(documents[0])
-    const needle = query.toLowerCase()
-    return json({ pages: documents.map(page => ({
+    return json({ ...pagination, pages: documents.slice(all ? 0 : Number(offset)).map(page => ({
       ...page, blocks: page.blocks.filter(b => b.text.toLowerCase().includes(needle)),
     })) })
   } catch {

@@ -2,6 +2,7 @@ import { UUID } from '../_shared/agentAccess.ts'
 import type { Node } from '../_shared/agentAccess.ts'
 
 type Change =
+  | { action: 'insert'; id: string; text: string; position: 'end' | 'before' | 'after' | 'inside'; anchor?: string }
   | { action: 'replace'; id: string; find: string; replacement: string }
   | { action: 'strike'; id: string; enabled: boolean }
   | { action: 'move'; id: string; anchor: string; position: 'before' | 'after' | 'inside' }
@@ -19,7 +20,13 @@ export function parseChanges(input: unknown): Change[] {
   return input.map(c => {
     requireValid(c && typeof c.id === 'string' && UUID.test(c.id), 'invalid_block')
     const exact = (...keys: string[]) => Object.keys(c).every(k => ['action', 'id', ...keys].includes(k))
-    if (c.action === 'strike') {
+    if (c.action === 'insert') {
+      const end = c.position === 'end'
+      requireValid(validText(c.text) && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]/i.test(c.id) &&
+        (end ? exact('text','position') : exact('text','position','anchor') &&
+         ['before','after','inside'].includes(c.position) && typeof c.anchor === 'string' && UUID.test(c.anchor)),
+        'invalid_insert')
+    } else if (c.action === 'strike') {
       requireValid(exact('enabled') && typeof c.enabled === 'boolean', 'invalid_strike')
     } else if (c.action === 'replace') {
       requireValid(exact('find','replacement') && validText(c.find) && validText(c.replacement) &&
@@ -43,7 +50,7 @@ export function locate(doc: Node, id: string): Path {
   walk(doc, [])
   requireValid(matches.length === 1, 'missing_or_duplicate_block')
   const path = matches[0]
-  requireValid(path.at(-1)?.type === 'paragraph', 'paragraph_required')
+  requireValid(['heading','paragraph'].includes(path.at(-1)!.type), 'text_block_required')
   return path
 }
 
@@ -81,12 +88,49 @@ function move(doc: Node, path: Path, change: Extract<Change, { action: 'move' }>
   if (!src.items.length) {
     const parent = path.at(-4)!
     parent.content = parent.content!.filter(child => child !== src.list)
+    if (!parent.content.length) parent.content.push({type:'paragraph'})
   }
+}
+
+function insert(doc: Node, c: Extract<Change, {action:'insert'}>) {
+  const exists = (node: Node): boolean =>
+    node.attrs?.id?.toLowerCase() === c.id.toLowerCase() || !!node.content?.some(exists)
+  requireValid(!exists(doc), 'duplicate_block')
+  const line = {type:'paragraph',attrs:{id:c.id},content:[{type:'text',text:c.text}]}
+  if (c.position === 'end') {
+    ;(doc.content ??= []).push(line)
+    return
+  }
+  const path = locate(doc, c.anchor!)
+  const parent = path.at(-2)!
+  if (['listItem','taskItem'].includes(parent.type)) {
+    const dest = listEntry(path)
+    let list = dest.list
+    if (c.position === 'inside') {
+      const nested = parent.content!.filter(child => child.type === list.type)
+      requireValid(nested.length <= 1, 'ambiguous_list')
+      list = nested[0] ?? {type:list.type,content:[]}
+      if (!nested.length) parent.content!.push(list)
+    }
+    const items = list.content!
+    const index = c.position === 'inside' ? items.length :
+      items.indexOf(parent) + Number(c.position === 'after')
+    items.splice(index,0,{type:parent.type,content:[line]})
+    return
+  }
+  requireValid(c.position !== 'inside' && ['doc','tableCell','tableHeader','blockquote'].includes(parent.type),
+    'unsupported_anchor')
+  const siblings = parent.content!
+  siblings.splice(siblings.indexOf(path.at(-1)!) + Number(c.position === 'after'),0,line)
 }
 
 export function propose(doc: Node, changes: Change[]) {
   const copy = structuredClone(doc)
   for (const c of changes) {
+    if (c.action === 'insert') {
+      insert(copy,c)
+      continue
+    }
     const path = locate(copy, c.id)
     if (c.action === 'move') {
       move(copy, path, c)

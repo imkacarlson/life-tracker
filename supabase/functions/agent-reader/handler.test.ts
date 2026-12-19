@@ -42,6 +42,22 @@ const request = (path: string, auth = bearer, method = 'GET') =>
   })
 
 describe('agent reader', () => {
+  it('lists matching page locations, reads a page and paginates search across notebooks', async () => {
+    const page = {...sample(blocked,'Archive'),section_title:'Notes',notebook_title:'Book'}
+    const rpc = vi.fn(async () => ({status:200, scope:'all_pages',access:'page_write',
+      pages:[page],next_offset:20}))
+    expect(await (await handle(request('/me'),rpc)).json()).toEqual({scope:'all_pages',access:'page_write'})
+    const list = await (await handle(request('/pages?q=arch&offset=10'),rpc)).json()
+    expect(rpc).toHaveBeenCalledWith(hash,'list',null,{query:'arch',offset:10})
+    expect(list.pages[0]).toMatchObject({section_title:'Notes',notebook_title:'Book',title:'Archive'})
+    expect(list.pages[0].content).toBeUndefined()
+    const found = await (await handle(request('/search?q=schedule%2012&offset=10'),rpc)).json()
+    expect(found.next_offset).toBe(20)
+    expect(found.pages[0].blocks).toHaveLength(1)
+    expect((await (await handle(request('/pages/'+blocked),rpc)).json()).blocks).toHaveLength(2)
+    expect(await (await handle(request('/pages'),async()=>({status:200,scope:'all_pages',pages:[]}))).json())
+      .toEqual({pages:[],next_offset:null})
+  })
   it('passes only the key digest and verifies access without revealing identity', async () => {
     const rpc = vi.fn(fetchPages)
     const res = await handle(request('/me'), rpc)
@@ -59,7 +75,8 @@ describe('agent reader', () => {
     expect((await handle(request('/pages', bearer, method), rpc)).status).toBe(405)
     expect(rpc).not.toHaveBeenCalled()
   })
-  it.each(['/pages?owner=x', '/pages?key=x', '/search', '/search?q=a&q=b', '/search?q=+',
+  it.each(['/pages?offset=-1','/pages?offset=1&offset=2','/me?offset=0','/pages?q=','/search?q=a&offset=1.2',
+    '/pages?owner=x', '/pages?key=x', '/search', '/search?q=a&q=b', '/search?q=+',
     '/search?q=' + 'x'.repeat(121), '/search?q=a&page=other'])('rejects invalid queries %#', async path => {
     expect((await handle(request(path), fetchPages)).status).toBe(400)
   })

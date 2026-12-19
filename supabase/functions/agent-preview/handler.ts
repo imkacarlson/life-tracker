@@ -74,9 +74,11 @@ export async function handlePreview(req: Request, deps: Dependencies) {
     }
     if (page.updated_at !== input.updated_at) return fail(409,'refresh_page')
     const proposed = propose(page.content, changes)
-    const entries = summarize(page.content, proposed, changes.map(c => c.id))
+    const inserted = new Set(changes.filter(c => c.action === 'insert').map(c => c.id))
+    const entries = summarize(page.content, proposed, changes.map(c => c.id), inserted)
     const actions = changes.map(c => Object.entries(c).sort(([a],[b]) => a.localeCompare(b)))
-    const id = await receipt(deps.secret, [hash, page.id, page.updated_at, expires, actions, page.content, proposed, entries])
+    const location = [page.notebook_id, page.notebook_title, page.section_id, page.section_title, page.title]
+    const id = await receipt(deps.secret, [hash, page.id, location, page.updated_at, expires, actions, page.content, proposed, entries])
     if (!png && !commit) return Response.json({ preview_id: id, expires_at: expires, entries }, { headers })
     if (input.preview_id !== id) return fail(409,'preview_mismatch')
     if (expires <= now()) return fail(410,'expired')
