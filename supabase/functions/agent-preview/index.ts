@@ -12,6 +12,15 @@ const secret = await signingSecret(Deno.env.get('AGENT_PREVIEW_SECRET'), renderS
 
 Deno.serve(req => handlePreview(req, {
   secret,
+  async record(hash, pageId, receipt, expires, save) {
+    const { data, error } = await db.rpc('agent_tracker_preview', {
+      p_hash: hash, p_page: pageId, p_receipt: receipt, p_expires: expires,
+      p_version: save?.version ?? null, p_original: save?.original ?? null,
+      p_proposed: save?.proposed ?? null,
+    })
+    if (error) throw error
+    return data
+  },
   async fetchPages(hash, _op, pageId) {
     const { data, error } = await db.rpc('agent_reader_fetch', {
       p_hash: hash, p_operation: 'read', p_page: pageId,

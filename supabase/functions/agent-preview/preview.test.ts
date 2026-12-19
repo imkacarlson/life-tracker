@@ -77,6 +77,7 @@ const request = (body: unknown, path='preview', auth=key) => new Request('https:
 function setup() {
   return {
     secret:'test'.repeat(10), now:() => 10000,
+    record: vi.fn(async (..._args: unknown[]) => ({ status:200, updated_at:'new-version' })),
     render: vi.fn(async (content: Node, _blockIds: string[]) => {
       schema.nodeFromJSON(content).check()
       return new ArrayBuffer(3)
@@ -148,9 +149,37 @@ describe('preview API', () => {
     expect((await handlePreview(request(body,'preview.png'),deps)).status).toBe(410)
     expect(deps.render).not.toHaveBeenCalled()
   })
-  it('fails closed and exposes no execution path', async () => {
+  it('only commits the signed proposal with explicit approval', async () => {
     const deps = setup()
-    expect((await handlePreview(request(batch,'commit'),deps)).status).toBe(404)
+    const {preview_id,expires_at} = await (await handlePreview(request(batch),deps)).json()
+    const body = {...batch,preview_id,expires_at}
+    const commit = (fields: object) => handlePreview(request({...body,...fields},'commit'),deps)
+    expect((await commit({})).status).toBe(400)
+    expect((await commit({approved:'true'})).status).toBe(400)
+    expect((await commit({approved:true,content:doc})).status).toBe(400)
+    expect((await commit({approved:true,changes:[strike]})).status).toBe(409)
+    expect((await commit({approved:true,expires_at:1})).status).toBe(410)
+    expect(deps.record).not.toHaveBeenCalled()
+    await handlePreview(request(body,'preview.png'),deps)
+    expect(deps.record).toHaveBeenCalledWith(expect.any(String),page.id,preview_id,expires_at)
+    for (const status of [401,403,409,410]) {
+      deps.record.mockResolvedValueOnce({status,updated_at:''})
+      expect((await commit({approved:true})).status).toBe(status)
+    }
+    expect(await (await commit({approved:true})).json()).toEqual({saved:true,updated_at:'new-version'})
+    expect(deps.record).toHaveBeenLastCalledWith(expect.any(String),page.id,preview_id,expires_at,
+      {version:page.updated_at,original:doc,proposed:apply(batch.changes)})
+  })
+  it('fails closed before recording an unsuccessful render', async () => {
+    const deps = setup()
+    const {preview_id,expires_at} = await (await handlePreview(request(batch),deps)).json()
+    deps.render.mockRejectedValueOnce(new Error())
+    expect((await handlePreview(request({...batch,preview_id,expires_at},'preview.png'),deps)).status).toBe(503)
+    expect(deps.record).not.toHaveBeenCalled()
+  })
+  it('fails closed on unapproved or invalid requests', async () => {
+    const deps = setup()
+    expect((await handlePreview(request(batch,'commit'),deps)).status).toBe(400)
     expect((await handlePreview(request(batch,'preview',''),deps)).status).toBe(401)
     expect((await handlePreview(request({...batch,changes:[{action:'delete',id:id(1)}]}),deps)).status).toBe(422)
     expect(deps.fetchPages).not.toHaveBeenCalled()
