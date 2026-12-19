@@ -582,6 +582,7 @@ async function finishGame(
       keys.googleApiKey,
       gameDeadline,
       (a) => attempts.push(a),
+      game,
     )
 
     if (aiSummary) {

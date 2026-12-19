@@ -1,9 +1,9 @@
 // The score email body: a scoreboard card you can read at a glance.
 //
-//   [ team-colored band: final score ]
+//   [ team-colored band: final score, poll rank for ranked college teams ]
 //   [ Record | Rank | Playoff odds   ]
 //   [ Next game ............ logo + Home/Away ]
-//   [ News (one line from Gemini)    ]
+//   [ News (a 2-3 sentence update from Gemini) ]
 //   [ Standings table (division for the NFL, else conference) ]
 //
 // Email-safe on purpose: tables and inline styles only. Gmail strips <svg>,
@@ -97,7 +97,18 @@ export function formatGameTime(iso: string, timeValid: boolean): string {
 
 // --- Reading the finished game out of the raw ESPN event ---------------------
 
-type Side = { name: string; score: number; won: boolean }
+/** Poll rank (1-25) or null. College only: pro events carry no curatedRank. */
+type Side = { name: string; score: number; won: boolean; rank: number | null }
+
+/**
+ * A college team's poll rank from the scoreboard event. ESPN puts unranked
+ * teams at 99, so anything outside 1-25 means "no rank", and pro leagues have no
+ * curatedRank at all.
+ */
+export function readRank(competitor: any): number | null {
+  const rank = Number(competitor?.curatedRank?.current)
+  return Number.isInteger(rank) && rank >= 1 && rank <= 25 ? rank : null
+}
 
 function readGame(team: Team, game: GameResult) {
   const event: any = game.rawData ?? {}
@@ -109,11 +120,13 @@ function readGame(team: Team, game: GameResult) {
     name: us?.team?.displayName ?? team.display_name,
     score: game.teamScore,
     won: game.result === 'win',
+    rank: readRank(us),
   }
   const oppSide: Side = {
     name: opp?.team?.displayName ?? game.opponentName,
     score: game.opponentScore,
     won: game.result === 'loss',
+    rank: readRank(opp),
   }
 
   // Record AFTER this game; ESPN updates it on the scoreboard with the final.
@@ -149,9 +162,15 @@ function scoreBand(team: Team, game: GameResult, g: ReturnType<typeof readGame>)
 
   const where = game.homeAway === 'home' ? 'Home' : 'Away'
 
+  // Ranked college teams get their poll number before the name, smaller and
+  // bold, the way TV score bugs show it ("13 Indiana Hoosiers").
+  const rankTag = (side: Side) => side.rank === null
+    ? ''
+    : `<span style="font-size:12px;font-weight:bold;">${side.rank}</span>&nbsp;`
+
   const row = (side: Side, last: boolean) => `
     <tr>
-      <td style="font-family:${FONT};font-size:15px;color:${side.won || game.result === 'tie' ? g.colors.fg : g.colors.fgDim};padding:${last ? '2px 0 0' : '8px 0 2px'};">${escapeHtml(side.name)}</td>
+      <td style="font-family:${FONT};font-size:15px;color:${side.won || game.result === 'tie' ? g.colors.fg : g.colors.fgDim};padding:${last ? '2px 0 0' : '8px 0 2px'};">${rankTag(side)}${escapeHtml(side.name)}</td>
       <td align="right" style="font-family:${NUM_FONT};font-size:32px;font-weight:bold;line-height:1;color:${side.won || game.result === 'tie' ? g.colors.fg : g.colors.fgDim};padding:${last ? '2px 0 0' : '8px 0 2px'};">${side.score}</td>
     </tr>`
 

@@ -1,15 +1,25 @@
 // Gemini-generated team blurb attached to each score email.
 
-import type { Team } from './espn.ts'
+import type { GameResult, Team } from './espn.ts'
 
-// PINNED, do not "upgrade". This needs Google Search grounding (see the
-// tools: [{ google_search: {} }] below) and the free tier does not serve
-// grounding on any 3.x model — every one of them returns 429 RESOURCE_EXHAUSTED
-// the moment the tool is requested, while 2.5-flash returns grounded results
-// normally. Verified against the live API. Plain (ungrounded) 3.x generation is
-// fine on the same key, which is why the reminder-intent classifier can run on
-// 3.5-flash-lite.
-const GEMINI_MODEL = 'gemini-2.5-flash'
+// Needs Google Search grounding (tools: [{ google_search: {} }] below), and
+// Google does not serve grounding on the FREE tier for any 3.x or 4.x model: an
+// unbilled key gets an instant 429 RESOURCE_EXHAUSTED the moment the tool is
+// requested. So GEMINI_SCORES_API_KEY must belong to a billed project.
+//
+// History: this was pinned to gemini-2.5-flash for its free grounding until
+// Google shut that model down on 2026-12-01 and silently routed the name to
+// gemini-3.5-flash-lite. Every summary 429'd from then on (see gemini_call_log).
+//
+// Cost on the paid tier: $1.50 / $7.50 per 1M tokens (output includes thinking).
+// Grounding on Gemini 3+ is billed per search QUERY, with 5,000 free a month
+// shared across models; we make roughly 100-300 a month, so it costs nothing.
+const GEMINI_MODEL = 'gemini-helium'
+
+// Helium defaults to `high` thinking. Picking an odds number and one news line
+// is a simple extraction job, and lower thinking means faster answers and fewer
+// billed output tokens.
+const GEMINI_THINKING_LEVEL = 'low'
 
 // Gemini occasionally returns a transient 5xx/429 or an empty 200 body, so a
 // couple of retries with a short backoff usually recovers the summary.
@@ -75,16 +85,48 @@ export type AttemptRecorder = (attempt: GeminiAttempt) => void
  * unsupported", verified 2026-11-12). So the prompt asks for JSON and
  * parseInsight() checks what comes back.
  */
-const GEMINI_PROMPT_TEMPLATE = (teamFullName: string, sport: string, playoffs: string, today: string) =>
+const GEMINI_PROMPT_TEMPLATE = (
+  teamFullName: string,
+  sport: string,
+  playoffs: string,
+  today: string,
+  gameLine: string,
+) =>
   `Search the web for the latest on the ${teamFullName} (${sport}). Today is ${today}.\n` +
+  gameLine +
   `Reply with ONLY one JSON object, no markdown, no code fences, no other text:\n` +
   `{"playoff_odds_pct": <number 0-100 or null>, "news": <string>}\n` +
   `playoff_odds_pct: the current chance they make ${playoffs}. Prefer a published projection model ` +
   `(e.g. ESPN BPI/FPI, MoneyPuck, FanGraphs). If there is none, convert current sportsbook or prediction-market ` +
   `odds (e.g. DraftKings, FanDuel, Kalshi) to an implied probability. If they have already clinched, use 100. ` +
   `If they are eliminated, or the season is over, or no number is published, use null. Never estimate it yourself.\n` +
-  `news: ONE sentence, at most 140 characters, the most notable recent team news (injuries, trades, streaks, milestones). ` +
-  `Do not restate a game score or the team's record.`
+  `news: a quick, friendly update for a fan glancing at their phone: 2 or 3 short sentences, ` +
+  `at most ${NEWS_TARGET_CHARS} characters in total. Write like a friend who follows the team closely and is ` +
+  `texting the fan, warm and plain-spoken, not a press release and not hype. Spell positions out ` +
+  `("right guard", not "RG") and skip jargon. Cover what actually matters right now: who is hurt or ` +
+  `coming back, streaks, storylines, and what is at stake in the next game or the playoff race. ` +
+  `You may react to the game result in a few words, but do not restate the score, the team's record, ` +
+  `the standings, the playoff percentage, or the next game's opponent, date and time: the email ` +
+  `already shows those. You can still say what is at stake in the next game. ` +
+  `The fan may read this hours later, so never say "today", "tonight", "tomorrow" or "yesterday": ` +
+  `use the day name or date instead ("Sunday", "Dec. 22"). ` +
+  `Use a person's full name the first time you mention them. ` +
+  `Only state facts your search results clearly support. If you are not sure of a detail ` +
+  `(overtime, a stat, who led the team), leave it out rather than guess.`
+
+/**
+ * One line telling Gemini how the game just went, so the update can react to
+ * it ("After a tough loss, ...") instead of reading like it missed the game.
+ */
+function gameContextLine(game?: GameContext): string {
+  if (!game) return ''
+  const verb = game.result === 'win' ? 'beat' : game.result === 'loss' ? 'lost to' : 'tied'
+  const where = game.homeAway === 'home' ? 'at home' : 'on the road'
+  return `They just ${verb} the ${game.opponentName} ${game.teamScore}-${game.opponentScore} ${where}.\n`
+}
+
+/** The parts of a finished game the news prompt needs. */
+export type GameContext = Pick<GameResult, 'result' | 'teamScore' | 'opponentScore' | 'opponentName' | 'homeAway'>
 
 /** What each league's "playoffs" means, for the odds question. */
 const PLAYOFF_TARGETS: Record<string, string> = {
@@ -115,17 +157,29 @@ export type Insight = {
   news: string | null
 }
 
-/** Longest news line the card will show. Gemini is asked for 140. */
-export const NEWS_MAX_CHARS = 160
+/** Length Gemini is asked to stay under: 2-3 short sentences. */
+const NEWS_TARGET_CHARS = 320
 
-/** Keep the first sentence if the whole thing is too long; drop it if that is too. */
+/** Longest news update the card will show. Some slack over the target. */
+export const NEWS_MAX_CHARS = 400
+
+/**
+ * Keep as many whole sentences as fit when the update runs long, so it never
+ * ends mid-thought; drop it if even the first sentence is too long.
+ */
 function cleanNews(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   let news = raw.replace(/\s+/g, ' ').trim()
   if (!news) return null
   if (news.length > NEWS_MAX_CHARS) {
-    const firstSentence = news.match(/^.+?[.!?](?=\s|$)/)?.[0] ?? ''
-    news = firstSentence
+    const sentences = news.match(/.+?[.!?](?=\s|$)/g) ?? []
+    let kept = ''
+    for (const s of sentences) {
+      const next = kept ? `${kept} ${s.trim()}` : s.trim()
+      if (next.length > NEWS_MAX_CHARS) break
+      kept = next
+    }
+    news = kept
   }
   return news && news.length <= NEWS_MAX_CHARS ? news : null
 }
@@ -262,18 +316,23 @@ async function probeUngrounded(
  * `record` is optional instrumentation: every attempt is reported to it,
  * including the ungrounded probe after a timeout. Kept additive so the call
  * shape and the existing tests stay valid.
+ *
+ * `game` is the result that triggered this email, so the news update can react
+ * to it. Optional for the same reason.
  */
 export async function generateSummary(
   team: Team,
   apiKey: string,
   deadlineMs?: number,
   record?: AttemptRecorder,
+  game?: GameContext,
 ): Promise<string | null> {
   const prompt = GEMINI_PROMPT_TEMPLATE(
     team.display_name,
     sportLabel(team),
     playoffTarget(team),
     easternToday(new Date()),
+    gameContextLine(game),
   )
   const url = endpoint(apiKey)
 
@@ -300,6 +359,7 @@ export async function generateSummary(
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           tools: [{ google_search: {} }],
+          generationConfig: { thinkingConfig: { thinkingLevel: GEMINI_THINKING_LEVEL } },
         }),
         // Cap one attempt at SUMMARY_ATTEMPT_TIMEOUT_MS, or whatever is left of
         // the budget if less. An abort lands in the catch below, same as any

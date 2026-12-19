@@ -64,18 +64,26 @@ describe('parseInsight', () => {
     })
   })
 
-  it('cuts overlong news to its first sentence', () => {
-    // A real 2026-11-12 Capitals answer: two items in one line, over the limit.
-    const long = 'Alex Ovechkin tied the franchise assists record (762) on Tuesday night. ' +
+  it('keeps a normal 2-3 sentence update whole', () => {
+    const update = 'Alex Ovechkin tied the franchise assists record on Tuesday night. ' +
       'Rookie Cole Hutson scored an overtime winner, and Rasmus Sandin is nearing a return from injury.'
+    expect(parseInsight(`{"playoff_odds_pct": 70, "news": ${JSON.stringify(update)}}`)?.news).toBe(update)
+  })
+
+  it('cuts overlong news at a sentence boundary, never mid-thought', () => {
+    const s1 = 'Alex Ovechkin tied the franchise assists record on Tuesday night, and the whole bench came out to celebrate with him.'
+    const s2 = 'Rookie Cole Hutson scored an overtime winner, his second of the month, and is quickly becoming a fan favorite.'
+    const s3 = 'Rasmus Sandin is nearing a return from his lower-body injury and could be back for the weekend road trip.'
+    const s4 = 'Next up is a big divisional matchup that could decide who holds the final wild-card spot going into the break.'
+    const long = [s1, s2, s3, s4].join(' ')
     expect(long.length).toBeGreaterThan(NEWS_MAX_CHARS)
     expect(parseInsight(`{"playoff_odds_pct": 70, "news": ${JSON.stringify(long)}}`)?.news).toBe(
-      'Alex Ovechkin tied the franchise assists record (762) on Tuesday night.',
+      [s1, s2, s3].join(' '),
     )
   })
 
   it('drops news that is one overlong sentence', () => {
-    const long = 'word '.repeat(50).trim()
+    const long = 'word '.repeat(100).trim()
     expect(parseInsight(`{"playoff_odds_pct": 10, "news": "${long}"}`)).toEqual({
       playoff_odds_pct: 10,
       news: null,
@@ -123,6 +131,18 @@ describe('generateSummary', () => {
     await expect(generateSummary(TEAM, 'key', Date.now() + 5_000)).resolves.toBe(
       stored('A'),
     )
+  })
+
+  it('tells Gemini how the game went, so the update can react to it', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => jsonResponse(geminiText(answer('G'))))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await generateSummary(TEAM, 'key', Date.now() + 5_000, undefined, {
+      result: 'loss', teamScore: 17, opponentScore: 24, opponentName: 'Falcons', homeAway: 'away',
+    })
+
+    const prompt = JSON.parse(fetchMock.mock.calls[0][1].body as string).contents[0].parts[0].text
+    expect(prompt).toContain('They just lost to the Falcons 17-24 on the road.')
   })
 
   it('gives up on a hung request instead of running past the deadline', async () => {

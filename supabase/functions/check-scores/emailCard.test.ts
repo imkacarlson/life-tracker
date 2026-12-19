@@ -181,3 +181,45 @@ describe('helpers', () => {
     expect(formatGameTime('2026-11-14T20:30Z', false)).toBe('Sat, Nov 14 · Time TBD')
   })
 })
+
+describe('college poll rank in the score band', () => {
+  const HOOSIERS = { ...WIZARDS, id: 'team-iu', display_name: 'Indiana Hoosiers Basketball', league: 'mens-college-basketball', espn_team_id: '84' } satisfies Team
+
+  // The real 2026-12-18 game: #13 Indiana beats unranked Missouri 92-57 at home.
+  const collegeGame = (ourRank: number, oppRank: number): GameResult => ({
+    espnGameId: '402',
+    gameDate: '2026-12-19',
+    teamScore: 92,
+    opponentName: 'Missouri Tigers',
+    opponentScore: 57,
+    result: 'win',
+    homeAway: 'home',
+    rawData: {
+      date: '2026-12-19T02:00Z',
+      competitions: [{
+        competitors: [
+          { homeAway: 'home', curatedRank: { current: ourRank }, team: { id: '84', displayName: 'Indiana Hoosiers', color: '990000' }, records: [{ summary: '11-0' }] },
+          { homeAway: 'away', curatedRank: { current: oppRank }, team: { id: '142', displayName: 'Missouri Tigers', color: 'f1b82d' }, records: [{ summary: '7-4' }] },
+        ],
+      }],
+    },
+  })
+  const noContext: CardData = { insight: null, previousOddsPct: null, context: { standings: null, nextGame: null } }
+
+  it('puts the rank to the left of a ranked team, and nothing for an unranked one (ESPN uses 99)', () => {
+    const html = buildCardHtml(HOOSIERS, collegeGame(13, 99), noContext)
+    expect(html).toMatch(/>13<\/span>&nbsp;Indiana Hoosiers/)
+    expect(html).not.toMatch(/>99<\/span>/)
+    expect(html).toMatch(/>Missouri Tigers</)
+  })
+
+  it('ranks the opponent too when they are ranked', () => {
+    const html = buildCardHtml(HOOSIERS, collegeGame(9, 8), noContext)
+    expect(html).toMatch(/>8<\/span>&nbsp;Missouri Tigers/)
+    expect(html).toMatch(/>9<\/span>&nbsp;Indiana Hoosiers/)
+  })
+
+  it('shows no rank for pro games, which have no curatedRank', () => {
+    expect(buildCardHtml(WIZARDS, GAME, noContext)).not.toContain('</span>&nbsp;Washington Wizards')
+  })
+})
