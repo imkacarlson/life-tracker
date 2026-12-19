@@ -3,6 +3,7 @@ import { getSchema } from '@tiptap/core'
 import { renderExtensions } from '../../../api/_lib/renderExtensions.js'
 import { parseChanges, propose } from './changes.ts'
 import { handlePreview } from './handler.ts'
+import { forScreenshot, previewCaption } from './excerpt.ts'
 import { signingSecret } from './signing.ts'
 import type { Node } from '../_shared/agentAccess.ts'
 
@@ -76,7 +77,7 @@ const request = (body: unknown, path='preview', auth=key) => new Request('https:
 function setup() {
   return {
     secret:'test'.repeat(10), now:() => 10000,
-    render: vi.fn(async (content: Node) => {
+    render: vi.fn(async (content: Node, _blockIds: string[]) => {
       schema.nodeFromJSON(content).check()
       return new ArrayBuffer(3)
     }),
@@ -94,7 +95,7 @@ describe('preview API', () => {
     expect(await signingSecret('override', renderer)).toBe('override')
     expect(await signingSecret(undefined, 'short')).toBe('')
   })
-  it('compares original and final placements and requests only an excerpt', async () => {
+  it('renders the proposed tracker at the changed paragraph, once per distinct ID', async () => {
     const deps = setup()
     const result = await (await handlePreview(request(batch),deps)).json()
     expect(result.entries[0].before.position).toBe(1)
@@ -103,11 +104,35 @@ describe('preview API', () => {
     const png = await handlePreview(request({...batch,preview_id:result.preview_id,expires_at:result.expires_at},'preview.png'),deps)
     expect(png.headers.get('content-type')).toBe('image/png')
     expect(png.headers.get('cache-control')).toContain('no-store')
-    const rendered = JSON.stringify(deps.render.mock.calls[0][0])
-    expect(rendered).toContain('Plan vacation')
-    expect(rendered).not.toContain('Book hotel')
-    expect(rendered).not.toContain(id(1))
+    expect(deps.render).toHaveBeenCalledWith(apply(batch.changes), [id(1)], page.title)
     expect(deps.fetchPages).toHaveBeenCalledWith(expect.any(String),'read',page.id)
+  })
+  it('labels the destination section and category once after moving a line', () => {
+    const bold = (label: string) => ({ ...text(label), marks:[{type:'bold'}] })
+    const category: Node = item(5,'Category',[list(item(3,'Existing'))])
+    category.content![0].content = [bold('Category')]
+    const cell = { type:'tableCell', content:[
+      {type:'paragraph',content:[bold('First')]}, list(item(1,'Moving')),
+      {type:'paragraph',content:[bold('Second')]}, list(category),
+    ] }
+    const source = { type:'doc', content:[{type:'table',content:[{type:'tableRow',content:[cell]}]}] }
+    expect(previewCaption(apply([move],source), [id(1),id(3)], page.title)).toBe('Second → Category')
+  })
+  it('preserves the real tracker layout while excluding private assets and link targets', () => {
+    const line: Node = item(1,'Example')
+    const doc: Node = { type:'doc', content:[{ type:'table', content:[{ type:'tableRow', content:[
+      {type:'tableCell',attrs:{backgroundColor:'#CCFBF1'},content:[list(line),
+        {type:'image',attrs:{id:'private-image'}}]},
+    ] }] }] }
+    line.content![0].content![0].marks = [
+      { type:'highlight' }, { type:'link',attrs:{href:'https://private.example'} },
+    ]
+    const screenshot = forScreenshot(doc)
+    expect(JSON.stringify(screenshot)).not.toContain('private')
+    expect(JSON.stringify(doc)).toContain('private-image')
+    expect(JSON.stringify(screenshot)).toContain('highlight')
+    expect(JSON.stringify(screenshot)).toContain('#CCFBF1')
+    schema.nodeFromJSON(screenshot).check()
   })
   it('rejects changed payloads, stale pages, different keys and expired receipts', async () => {
     const deps = setup()

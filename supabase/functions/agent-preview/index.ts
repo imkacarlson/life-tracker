@@ -19,12 +19,12 @@ Deno.serve(req => handlePreview(req, {
     if (error) throw error
     return data
   },
-  async render(content) {
+  async render(content, blockIds, caption) {
     if (!endpoint || !renderSecret || new URL(endpoint).protocol !== 'https:') throw new Error()
     const res = await fetch(endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
       headers: { 'Content-Type': 'application/json', 'x-render-secret': renderSecret },
-      body: JSON.stringify({ content, blockIds: [], fitContent: true }),
+      body: JSON.stringify({ content, blockIds, caption, requireCrop: true }),
     })
     if (!res.ok || res.headers.get('content-type')?.split(';')[0] !== 'image/png') throw new Error()
     return res.arrayBuffer()

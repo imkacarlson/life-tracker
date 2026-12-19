@@ -1,4 +1,5 @@
 import type { Node } from '../_shared/agentAccess.ts'
+import { findPlacementPath } from '../_shared/sectionTitle.ts'
 import { locate, InvalidChange } from './changes.ts'
 
 function label(node?: Node) {
@@ -8,8 +9,7 @@ function label(node?: Node) {
   return text.length > 85 ? text.slice(0,82) + '…' : text
 }
 
-// Build a new document from visible text alone. Don't send the renderer the
-// full page, storage references, links, or arbitrary formatting attributes.
+// Text summary for the connector. The screenshot uses the document itself.
 function excerpt(doc: Node, id: string) {
   const path = locate(doc, id)
   const line = path.at(-1)!
@@ -41,28 +41,26 @@ export function summarize(before: Node, after: Node, ids: string[]) {
   return [...new Set(ids)].map(id => ({ id, before: excerpt(before,id), after: excerpt(after,id) }))
 }
 
-function paragraph(text: string, bold = false): Node {
-  return { type: 'paragraph', content: [{ type: 'text', text, marks: bold ? [{ type: 'bold' }] : [] }] }
+// Resolve the destination after moves, even when the heading is above the crop.
+export function previewCaption(doc: Node, ids: string[], pageTitle: string) {
+  const paths = ids.map(id => {
+    const { section, category } = findPlacementPath(doc, id)
+    return [section || pageTitle, category].filter(Boolean).join(' → ')
+  })
+  return [...new Set(paths)].join('\n')
 }
 
-export function previewDoc(title: string, entries: ReturnType<typeof summarize>): Node {
-  const content: Node[] = [paragraph(title + ' · Preview only', true)]
-  for (const [i, entry] of entries.entries()) {
-    for (const side of ['before','after'] as const) {
-      const part = entry[side]
-      const heading = (side === 'before' ? 'Before' : 'After') + ' · ' + (i+1) + ' of ' + entries.length
-      content.push(paragraph(heading, true))
-      if (part.location) content.push(paragraph(part.location))
-      if (part.previous) content.push(paragraph('↑ ' + part.previous))
-      const row: Node = { type: 'paragraph', content: part.content }
-      content.push({ type: 'table', content: [{ type: 'tableRow', content: [{
-        type: 'tableCell', attrs: { backgroundColor: side === 'after' ? '#F0FDFA' : '#F5F5F4' },
-        content: [row],
-      }] }] })
-      if (part.next) content.push(paragraph('↓ ' + part.next))
-      content.push(paragraph('Position ' + part.position + ' of ' + part.total +
-        (part.children ? ' · Includes ' + part.children + ' nested items' : '')))
-    }
+// Keep the editor's real tables, nesting, marks and block IDs. The reader
+// grant excludes attachments and hidden link destinations, even in PNGs.
+export function forScreenshot(node: Node): Node {
+  if (node.type === 'image') {
+    return { type: 'paragraph', content: [{ type: 'text', text: '[image]' }] }
   }
-  return { type: 'doc', content }
+  const copy = { ...node }
+  if (node.content) copy.content = node.content.map(forScreenshot)
+  if (node.marks) {
+    copy.marks = node.marks.map(mark =>
+      mark.type === 'link' ? { type: 'link', attrs: { href: '#' } } : mark)
+  }
+  return copy
 }

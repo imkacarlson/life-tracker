@@ -9,6 +9,7 @@
 //   3. Render in headless Chrome (@sparticuz/chromium) and screenshot — either
 //      the whole page, or cropped to a highlighted block + its surrounding area.
 
+import { previewCrop } from './previewCrop.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -108,7 +109,8 @@ function buildHtmlDocument(contentJson, highlightBlockIds) {
       padding: ${PAGE_PADDING}px;
       background: var(--bg);
     }
-    .render-root .editor-shell .ProseMirror { padding: 0; }
+    /* A screenshot can't scroll horizontally. Expose the saved table width. */
+    .render-root .editor-shell .ProseMirror { padding: 0; overflow: visible; }
     ${highlightCss}
   </style>
 </head>
@@ -135,8 +137,11 @@ function cssEscape(value) {
  * @param {number} [params.deviceScaleFactor] Pixel density (default 2 = retina-crisp).
  * @returns {Promise<Buffer>} PNG bytes.
  */
-export async function renderTrackerPng({ content, blockIds, blockId, deviceScaleFactor = 2, fitContent = false }) {
+export async function renderTrackerPng({
+  content, blockIds, blockId, deviceScaleFactor = 2, fitContent = false, requireCrop = false, caption = '',
+}) {
   const ids = (blockIds ?? (blockId ? [blockId] : [])).filter(Boolean)
+  if (requireCrop && !ids.length) throw new Error('Missing preview target')
   const html = buildHtmlDocument(content, ids)
 
   const browser = await puppeteer.launch({
@@ -162,29 +167,13 @@ export async function renderTrackerPng({ content, blockIds, blockId, deviceScale
     }
     let clip = null
     if (ids.length) {
-      clip = await page.evaluate(
-        (highlightIds, contextPx, viewportWidth) => {
-          // Bounding box spanning every highlighted block that actually rendered.
-          let minTop = Infinity
-          let maxBottom = -Infinity
-          for (const id of highlightIds) {
-            const el = document.getElementById(id)
-            if (!el) continue
-            const r = el.getBoundingClientRect()
-            if (r.top < minTop) minTop = r.top
-            if (r.bottom > maxBottom) maxBottom = r.bottom
-          }
-          if (!Number.isFinite(minTop) || !Number.isFinite(maxBottom)) return null
-          const top = Math.max(0, minTop - contextPx)
-          const bottom = maxBottom + contextPx
-          return { x: 0, y: top, width: viewportWidth, height: bottom - top }
-        },
-        ids,
-        CROP_CONTEXT_PX,
-        VIEWPORT_WIDTH,
-      )
+      clip = await page.evaluate(previewCrop, {
+        ids, context: CROP_CONTEXT_PX, padding: PAGE_PADDING, strict: requireCrop, caption,
+      })
     }
 
+    // Never fall back to showing the whole tracker for a private excerpt.
+    if (requireCrop && !clip) throw new Error('Preview target not rendered')
     const png = clip
       ? await page.screenshot({ type: 'png', clip })
       : await page.screenshot({ type: 'png', fullPage: true })

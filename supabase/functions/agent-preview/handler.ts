@@ -1,11 +1,11 @@
 import { readerHash, UUID } from '../_shared/agentAccess.ts'
 import type { FetchPages, Node } from '../_shared/agentAccess.ts'
 import { parseChanges, propose, InvalidChange } from './changes.ts'
-import { summarize, previewDoc } from './excerpt.ts'
+import { summarize, forScreenshot, previewCaption } from './excerpt.ts'
 
 type Dependencies = {
   fetchPages: FetchPages
-  render: (doc: Node) => Promise<ArrayBuffer>
+  render: (doc: Node, blockIds: string[], caption: string) => Promise<ArrayBuffer>
   secret: string
   now?: () => number
 }
@@ -74,7 +74,8 @@ export async function handlePreview(req: Request, deps: Dependencies) {
     if (!png) return Response.json({ preview_id: id, expires_at: expires, entries }, { headers })
     if (input.preview_id !== id) return fail(409,'preview_mismatch')
     if (expires <= now()) return fail(410,'expired')
-    const bytes = await deps.render(previewDoc(page.title, entries))
+    const ids = entries.map(entry => entry.id)
+    const bytes = await deps.render(forScreenshot(proposed), ids, previewCaption(proposed, ids, page.title))
     if (expires <= now()) return fail(410,'expired')
     return new Response(bytes, { headers: { ...headers, 'Content-Type': 'image/png' } })
   } catch (err) {
