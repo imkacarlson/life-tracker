@@ -12,14 +12,16 @@ export function previewCrop({ ids, context, padding, strict, caption }) {
       continue
     }
     const rect = target.getBoundingClientRect()
-    top = Math.min(top, rect.top)
-    bottom = Math.max(bottom, rect.bottom)
+    // A neighboring row can be an entirely different tracker section.
+    const cell = caption && target.closest('td,th')?.getBoundingClientRect()
+    top = Math.min(top, Math.max(rect.top - context, cell ? cell.top - 1 : 0))
+    bottom = Math.max(bottom, Math.min(rect.bottom + context, cell ? cell.bottom + 1 : Infinity))
     const table = target.closest('table')
     right = Math.max(right, rect.right + padding, (table?.getBoundingClientRect().right ?? 0) + padding)
   }
   if (!Number.isFinite(top)) return null
-  top = Math.max(0, Math.floor(top - context))
-  bottom = Math.min(root.scrollHeight, Math.ceil(bottom + context))
+  top = Math.max(0, Math.floor(top))
+  bottom = Math.min(root.scrollHeight, Math.ceil(bottom))
 
   // Snap to line boundaries so the crop doesn't slice through nearby text.
   const range = document.createRange()
@@ -38,7 +40,24 @@ export function previewCrop({ ids, context, padding, strict, caption }) {
     // Telegram delivers a separate caption. Keep it attached to Muse's PNG
     // without changing the tracker layout or trusting tracker text as HTML.
     const header = document.createElement('div')
-    header.textContent = caption
+    // The serverless font subset lacks the right-arrow glyph.
+    for (const part of caption.split(/(→)/)) {
+      if (part !== '→') {
+        header.append(part)
+        continue
+      }
+      const ns = 'http://www.w3.org/2000/svg'
+      const arrow = document.createElementNS(ns, 'svg')
+      arrow.setAttribute('width', '16')
+      arrow.setAttribute('height', '12')
+      const path = document.createElementNS(ns, 'path')
+      path.setAttribute('d', 'M1 6H15 M10 1L15 6L10 11')
+      path.setAttribute('fill', 'none')
+      path.setAttribute('stroke', 'currentColor')
+      path.setAttribute('stroke-width', '1.5')
+      arrow.append(path)
+      header.append(arrow)
+    }
     Object.assign(header.style, {
       width: width + 'px', boxSizing: 'border-box', padding: '14px ' + padding + 'px',
       whiteSpace: 'pre-line', overflowWrap: 'anywhere', font: '700 16px/1.4 var(--font-body)',
