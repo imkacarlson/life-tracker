@@ -1,9 +1,7 @@
 // Core preview renderer: Tiptap JSON -> faithful PNG of the tracker.
 //
 // Pipeline:
-//   1. generateHTML(content) using the app's real schema (renderExtensions).
-//      generateHTML relies on a global `document` (ProseMirror's DOMSerializer),
-//      which doesn't exist in Node — so we polyfill it with jsdom.
+//   1. Serialize the editor schema using ProseMirror and a linkedom document.
 //   2. Wrap that HTML in the app's real editor stylesheet + web fonts so it looks
 //      identical to what the user sees in the app.
 //   3. Render in headless Chrome (@sparticuz/chromium) and screenshot — either
@@ -134,6 +132,8 @@ function cssEscape(value) {
  * @param {string[]} [params.blockIds] If set, highlight these blocks and crop to the
  *   bounding box spanning all of them + surrounding context.
  * @param {string} [params.blockId] Single-id alias for blockIds (back-compat).
+ * @param {string} [params.caption] Destination paths above the image for agent previews.
+ * @param {boolean} [params.requireCrop] Reject missing targets instead of showing the page.
  * @param {number} [params.deviceScaleFactor] Pixel density (default 2 = retina-crisp).
  * @returns {Promise<Buffer>} PNG bytes.
  */
@@ -175,7 +175,7 @@ export async function renderTrackerPng({
     // Never fall back to showing the whole tracker for a private excerpt.
     if (requireCrop && !clip) throw new Error('Preview target not rendered')
     const png = clip
-      ? await page.screenshot({ type: 'png', clip })
+      ? await page.screenshot({ type: 'png', clip, captureBeyondViewport: true })
       : await page.screenshot({ type: 'png', fullPage: true })
     return Buffer.from(png)
   } finally {
