@@ -135,7 +135,7 @@ function cssEscape(value) {
  * @param {number} [params.deviceScaleFactor] Pixel density (default 2 = retina-crisp).
  * @returns {Promise<Buffer>} PNG bytes.
  */
-export async function renderTrackerPng({ content, blockIds, blockId, deviceScaleFactor = 2 }) {
+export async function renderTrackerPng({ content, blockIds, blockId, deviceScaleFactor = 2, fitContent = false }) {
   const ids = (blockIds ?? (blockId ? [blockId] : [])).filter(Boolean)
   const html = buildHtmlDocument(content, ids)
 
@@ -154,6 +154,12 @@ export async function renderTrackerPng({ content, blockIds, blockId, deviceScale
       if (document.fonts?.ready) await document.fonts.ready
     })
 
+    // Short before/after excerpts should not include the unused viewport.
+    if (fitContent && !ids.length) {
+      const root = await page.$('.render-root')
+      if (!root) throw new Error('Preview content missing')
+      return Buffer.from(await root.screenshot({ type: 'png' }))
+    }
     let clip = null
     if (ids.length) {
       clip = await page.evaluate(

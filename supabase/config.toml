@@ -49,3 +49,9 @@ enabled = true
 # service-only RPC before returning any data. User JWTs are not agent keys.
 verify_jwt = false
 entrypoint = "./functions/agent-reader/index.ts"
+
+[functions.agent-preview]
+enabled = true
+# Uses the same reader-key RPC. No document write or approval route.
+verify_jwt = false
+entrypoint = "./functions/agent-preview/index.ts"

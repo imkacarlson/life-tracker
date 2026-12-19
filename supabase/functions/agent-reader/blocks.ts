@@ -1,13 +1,7 @@
-type Mark = { type: string; attrs?: { href?: string } }
-export type Node = {
-  type: string
-  text?: string
-  attrs?: { id?: string; checked?: boolean }
-  marks?: Mark[]
-  content?: Node[]
-}
-
-export const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+import { UUID } from '../_shared/agentAccess.ts'
+import type { Node } from '../_shared/agentAccess.ts'
+export { UUID }
+export type { Node }
 
 // Project only visible text and useful semantics. Never forward arbitrary
 // attributes, embeds, storage paths, signed URLs, or external link targets.
