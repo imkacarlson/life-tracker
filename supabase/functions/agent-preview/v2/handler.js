@@ -1,7 +1,8 @@
 import { readerHash } from '../../_shared/agentAccess.ts'
 import { check, Fault, inspect, isId, locate, marks, blocks, validText } from './model.js'
 import { edit, operations } from './edit.js'
-import { focus, panels, review, sameContent, screenshot } from './review.js'
+import { focus, review, sameContent, screenshot } from './review.js'
+import { defaults, layoutOptions, layoutPanels } from './layout.js'
 import { prepareAssets, uploadAssets } from './assets.js'
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -55,7 +56,7 @@ export async function handleDocuments(req, deps) {
     const caps = await call('capabilities')
     if (route === 'capabilities') {
       const enabled = operations.filter(op => (op !== 'image' || caps.add_media) && (op !== 'webLink' || caps.add_web_links))
-      return json({ write: caps.write, manage_pages: caps.manage_pages, version: 2, operations: enabled, marks, blocks, limits, routes })
+      return json({ write: caps.write, manage_pages: caps.manage_pages, version: 2, operations: enabled, marks, blocks, limits, routes, preview: defaults })
     }
     const cache = new Map()
     async function read(id, version) {
@@ -84,7 +85,7 @@ export async function handleDocuments(req, deps) {
       const { content, ...meta } = await read(input.page_id, input.updated_at)
       if (route === 'render.png') {
         check(input.updated_at, 'version_required')
-        return await png(panels(focus(content, input.target), meta.title))
+        return await png(layoutPanels(focus(content, input.target), content, meta.is_tracker_page, layoutOptions(input.preview)))
       }
       const entries = focus(content, input.target)
       const offset = input.offset ?? 0
@@ -92,7 +93,7 @@ export async function handleDocuments(req, deps) {
       return json({ ...meta, blocks: entries.slice(offset, offset + 50).map(x => inspect(x.node, input.outline === true)),
         next_offset: offset + 50 < entries.length ? offset + 50 : null })
     }
-    let pages = [], key = {}
+    let pages = [], key = {}, priorPreview
     if (route !== 'propose') {
       check(isId(input.draft_id) && isId(input.revision), 'revision_required')
       key = { draft_id: input.draft_id, revision: input.revision }
@@ -118,7 +119,11 @@ export async function handleDocuments(req, deps) {
         const { payload } = await call('load', key)
         pages = payload.pages
         // Existing drafts must keep their original panel numbering until revised.
-        if (route === 'review.png') return await png(review(pages, payload.grouped === true), key)
+        if (route === 'review.png') {
+          check(input.preview === undefined, 'revise_to_change_preview')
+          return await png(review(pages, payload.grouped === true, payload.preview), key)
+        }
+        priorPreview = payload.preview
       }
       if (route === 'draft') {
         const p = pages.find(x => x.id === input.page_id)
@@ -127,8 +132,10 @@ export async function handleDocuments(req, deps) {
       }
       for (const p of pages) if (p.base) await read(p.id, p.base.updated_at)
     }
-    if (route === 'undo') input.pages = []
-    check(Array.isArray(input.pages) && (route === 'undo' || input.pages.length > 0) && input.pages.length <= limits.pages, 'invalid_pages')
+    const preview = layoutOptions(input.preview, priorPreview)
+    const reflow = route === 'revise' && input.preview !== undefined && input.pages === undefined
+    if (route === 'undo' || reflow) input.pages = []
+    check(Array.isArray(input.pages) && (route === 'undo' || reflow || input.pages.length > 0) && input.pages.length <= limits.pages, 'invalid_pages')
     const seen = new Set()
     for (const change of input.pages) {
       let p = pages.find(x => x.id === change.page_id)
@@ -171,11 +178,11 @@ export async function handleDocuments(req, deps) {
       p.content = edit(p.content, ops, refs, p.names, sources, uploads)
       check(p.content.content.length, 'empty_page')
     }
-    const manifest = review(pages).map(({ caption, side, page_id }, panel) => ({ panel, caption, side, page_id }))
+    const manifest = review(pages, true, preview).map(({ caption, side, page_id }, panel) => ({ panel, caption, side, page_id }))
     const media = pages.some(p => Object.keys(p.assets ?? {}).length > 0)
     const web = pages.some(p => p.urls?.length)
-    const draft = await call('propose', { ...key, payload: { pages, media, web, grouped: true }, panels: manifest.length })
-    return json({ ...draft, panels: manifest, pages: pages.map(p => ({ page_id: p.id, title: p.title,
+    const draft = await call('propose', { ...key, payload: { pages, media, web, grouped: true, preview }, panels: manifest.length })
+    return json({ ...draft, preview, panels: manifest, pages: pages.map(p => ({ page_id: p.id, title: p.title,
       section_id: p.section_id, previous_title: p.base?.title, previous_section_id: p.base?.section_id,
       ids: p.names, created: !p.base, added_urls: p.urls ?? [], references: p.links ?? [] })) })
   } catch (e) {

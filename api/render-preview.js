@@ -17,7 +17,7 @@ const SIGNED_URL_TTL = 3600
  * (`content` in the request — not yet saved to `pages`) or, when only a `pageId`
  * is given, from the stored page. Either way its images are signed before render.
  */
-async function renderDoc({ pageId, content, blockIds, fitContent, requireCrop, caption }) {
+async function renderDoc({ pageId, content, blockIds, fitContent, requireCrop, caption, width }) {
   const { createClient } = await import('@supabase/supabase-js')
   const { renderTrackerPng } = await import('./_lib/renderTracker.js')
 
@@ -52,7 +52,7 @@ async function renderDoc({ pageId, content, blockIds, fitContent, requireCrop, c
   }
   const hydrated = applySignedUrls(docContent, signedMap)
 
-  return await renderTrackerPng({ content: hydrated, blockIds, fitContent, requireCrop, caption })
+  return await renderTrackerPng({ content: hydrated, blockIds, fitContent, requireCrop, caption, width })
 }
 
 export default async function handler(req, res) {
@@ -85,6 +85,7 @@ export default async function handler(req, res) {
     const png = await renderDoc({
       pageId, content, blockIds,
       fitContent: body.fitContent === true,
+      width: body.fitContent === true ? body.width : undefined,
       requireCrop: body.requireCrop === true,
       caption: typeof body.caption === 'string' ? body.caption : '',
     })

@@ -196,6 +196,14 @@ components:
         toRow: { type: integer, minimum: 0 }
         toColumn: { type: integer, minimum: 0 }
         position: { type: string, enum: [start, end, before, after, inside] }
+    Preview:
+      type: object
+      additionalProperties: false
+      properties:
+        width: { type: integer, minimum: 360, maximum: 1440, default: 768 }
+        targetHeight: { type: integer, minimum: 300, maximum: 3600, default: 1800 }
+        context: { type: integer, minimum: 0, maximum: 3, default: 0 }
+        compare: { type: boolean, default: false }
     Read:
       type: object
       required: [page_id]
@@ -204,6 +212,7 @@ components:
         updated_at: { type: string, description: Required for rendering or pagination }
         target: { $ref: '#/components/schemas/Target' }
         outline: { type: boolean }
+        preview: { $ref: '#/components/schemas/Preview', description: For render.png only }
         panel: { type: integer, minimum: 0 }
         offset: { type: integer, minimum: 0 }
     Operation:
@@ -245,11 +254,13 @@ components:
       type: object
       required: [pages]
       properties:
+        preview: { $ref: '#/components/schemas/Preview' }
         pages: { $ref: '#/components/schemas/Pages' }
     Revision:
       type: object
       required: [draft_id, revision]
       properties:
+        preview: { $ref: '#/components/schemas/Preview', description: For revise or undo only }
         draft_id: { $ref: '#/components/schemas/Id' }
         revision: { $ref: '#/components/schemas/Id' }
         page_id: { $ref: '#/components/schemas/Id' }

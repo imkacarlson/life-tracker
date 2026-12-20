@@ -76,7 +76,7 @@ function loadFontCss() {
   return cachedFontCss
 }
 
-function buildHtmlDocument(contentJson, highlightBlockIds) {
+function buildHtmlDocument(contentJson, highlightBlockIds, width) {
   const innerHtml = generateTrackerHtml(contentJson)
   const css = loadEditorCss()
   const fontCss = loadFontCss()
@@ -103,7 +103,7 @@ function buildHtmlDocument(contentJson, highlightBlockIds) {
     html, body { margin: 0; padding: 0; background: var(--bg); }
     .render-root {
       box-sizing: border-box;
-      width: ${VIEWPORT_WIDTH}px;
+      width: ${width}px;
       padding: ${PAGE_PADDING}px;
       background: var(--bg);
     }
@@ -139,20 +139,22 @@ function cssEscape(value) {
  */
 export async function renderTrackerPng({
   content, blockIds, blockId, deviceScaleFactor = 2, fitContent = false, requireCrop = false, caption = '',
+  width = VIEWPORT_WIDTH,
 }) {
   const ids = (blockIds ?? (blockId ? [blockId] : [])).filter(Boolean)
   if (requireCrop && !ids.length) throw new Error('Missing preview target')
-  const html = buildHtmlDocument(content, ids)
+  if (!Number.isInteger(width) || width < 360 || width > 1440) throw new Error('Invalid preview width')
+  const html = buildHtmlDocument(content, ids, width)
 
   const browser = await puppeteer.launch({
     args: chromium.args,
     executablePath: await chromium.executablePath(),
     headless: chromium.headless,
-    defaultViewport: { width: VIEWPORT_WIDTH, height: 1400, deviceScaleFactor },
+    defaultViewport: { width, height: 1400, deviceScaleFactor },
   })
   try {
     const page = await browser.newPage()
-    await page.setViewport({ width: VIEWPORT_WIDTH, height: 1400, deviceScaleFactor })
+    await page.setViewport({ width, height: 1400, deviceScaleFactor })
     await page.setContent(html, { waitUntil: 'networkidle0' })
     // Ensure web fonts are painted before we capture.
     await page.evaluate(async () => {

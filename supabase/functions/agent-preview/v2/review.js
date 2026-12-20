@@ -1,6 +1,7 @@
 import { check, locate, walk, lineTypes } from './model.js'
 import { cell } from './edit.js'
 import { previewImages } from './assets.js'
+import { layoutPanels, needsOriginal } from './layout.js'
 
 // Postgres JSONB may reorder object keys between propose and review.
 // Array order is significant, object key order is not.
@@ -128,18 +129,22 @@ function withHeading(entries, doc) {
   })
 }
 
-export function review(pages, grouped = true) {
+export function review(pages, grouped = true, options) {
   const result = []
   for (const p of pages) {
     const start = result.length
     for (const side of ['before', 'after']) {
       if (!p.base && side === 'before') continue
+      if (options && side === 'before' && !options.compare && !needsOriginal(p, sameContent)) continue
       const meta = side === 'before' ? p.base : p
       const entries = changed(p, side)
       if (!entries.length && (p.base?.title !== p.title || p.base?.section_id !== p.section_id))
         entries.push({ node: { type: 'paragraph', content: [{ type: 'text', text: meta.title }] }, i: 0 })
       const region = grouped ? withHeading(entries, meta.content) : entries
-      result.push(...panels(region, side + ' · ' + meta.title, grouped).map(x => ({ ...x, side, page_id: p.id, assets: p.assets })))
+      const images = options
+        ? layoutPanels(region, meta.content, p.base?.is_tracker_page, options)
+        : panels(region, side + ' · ' + meta.title, grouped)
+      result.push(...images.map(x => ({ ...x, side, page_id: p.id, assets: p.assets })))
     }
     check(result.length > start, 'no_change')
   }
@@ -156,5 +161,5 @@ export function screenshot(panel) {
       ids.push(n.attrs.id)
     }
   })
-  return { doc, ids, caption: panel.caption }
+  return { doc, ids, caption: panel.caption, width: panel.width }
 }

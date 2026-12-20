@@ -182,6 +182,14 @@ it('separates saved PNGs, review receipts, revisions and approval', async() => {
   key.revision = revised.revision
   expect((await request('review.png', key)).status).toBe(200)
   expect(calls).toContain('rendered')
+  const snapshot = structuredClone(data.payload.pages)
+  const reflow = await (await request('revise', { ...key, preview: { width: 520, targetHeight: 1500 } })).json()
+  expect(data.payload.pages).toEqual(snapshot)
+  expect((await request('review.png', key)).status).toBe(409)
+  key.revision = reflow.revision
+  expect((await request('review.png', { ...key, preview: { width: 600 } })).status).toBe(422)
+  expect((await request('review.png', key)).status).toBe(200)
+  expect(deps.render.mock.lastCall[0]).toMatchObject({ width: 520, caption: '' })
   expect((await request('commit', key)).status).toBe(400)
   expect(calls).not.toContain('commit')
 })

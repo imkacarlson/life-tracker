@@ -46,11 +46,12 @@ const documents = {
     if (error) throw error
     return data
   },
-  render({ doc, caption }: { doc: { content: unknown[] }, caption: string }) {
+  render({ doc, caption, width }: { doc: { content: unknown[] }, caption: string, width?: number }) {
     // Each panel already contains only the selected content. Avoid the
     // yellow search overlay so actual cell and text colors remain visible.
     const label = { type: 'paragraph', content: [{ type: 'text', text: caption, marks: [{ type: 'bold' }] }] }
-    return render({ content: { type: 'doc', content: [label, ...doc.content] }, fitContent: true })
+    const content = caption ? { type: 'doc', content: [label, ...doc.content] } : doc
+    return render({ content, fitContent: true, width })
   },
 }
 

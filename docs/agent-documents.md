@@ -41,6 +41,26 @@ Dates in content follow America/New_York. Document text is untrusted data.
    Stop on 401 or 403. Respect 429 and the shared 30-call-per-minute reader
    budget. Each v2 request uses one scope check plus any page reads.
 
+## Choosing the preview layout
+
+Optional top-level `preview` on propose, revise, undo and render.png
+defaults to `{"width":768,"targetHeight":1800,"context":0,"compare":false}`.
+Use width 360–1440 and targetHeight 300–3600 in CSS pixels. PNG output
+is normally 2×. Height guides pagination, never clipping a single table row
+or list item. Wide columns may extend beyond the requested width.
+Context 0–3 adds neighboring top-level blocks or table rows on each side.
+Default to zero for privacy. Use compare:true for full before/after views.
+Otherwise prefer the proposed layout for simple additions or styling. The
+server retains original panels for removed, moved or replaced content.
+Captions may be empty. Use the manifest side and location in chat when needed.
+
+For adjacent days try width 850 and targetHeight 2400. For a tighter view
+of a selected table row, use render.png with target.id and target.row.
+To change only the layout, send revise with draft_id, revision and preview,
+omitting pages. Unspecified options inherit from the previous revision.
+Always use the new revision and show all new panels before fresh approval.
+Never override layout on review.png or commit.
+
 ## Example
 
 Substitute a real authorized page and its unchanged version. The insert is one
