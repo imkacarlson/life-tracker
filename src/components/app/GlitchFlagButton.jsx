@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { readToolbarGeometry } from '../../utils/toolbarViewport'
 import { addGlitchNote, flagGlitch } from '../../lib/activityLog'
 import { flushRecording } from '../../lib/sessionRecorder'
 
@@ -8,17 +9,20 @@ import { flushRecording } from '../../lib/sessionRecorder'
  * optional, so dismissing it still keeps the flag.
  */
 function GlitchFlagButton() {
+  const geometry = useRef(null)
   const [flag, setFlag] = useState(null)
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
-  const handleFlag = () => {
+  const handleFlag = (event) => {
     setNote('')
     setError('')
     // The id is created locally, so the note can be attached even while the
     // flag is still uploading.
-    setFlag(flagGlitch())
+    const snapshot = event.detail ? geometry.current : null
+    setFlag(flagGlitch(snapshot ?? readToolbarGeometry(window)))
+    geometry.current = null
     // Upload the screen recording up to this moment right away, in case the
     // app is about to misbehave further.
     flushRecording()
@@ -53,6 +57,7 @@ function GlitchFlagButton() {
         className="ghost glitch-flag-button"
         aria-label="Flag a glitch"
         title="Flag a glitch"
+        onPointerDown={() => { geometry.current = readToolbarGeometry(window) }}
         onClick={handleFlag}
       >
         <FlagIcon />

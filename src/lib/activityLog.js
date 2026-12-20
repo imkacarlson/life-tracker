@@ -225,7 +225,7 @@ async function flushPendingFlags() {
  *
  * @returns {{ id: string, flaggedAt: string }}
  */
-export function flagGlitch() {
+export function flagGlitch(toolbarGeometry = null) {
   const flaggedAt = new Date().toISOString()
   const flag = {
     id: newId(),
@@ -240,6 +240,7 @@ export function flagGlitch() {
         typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : null,
       online: typeof navigator !== 'undefined' ? navigator.onLine : null,
       pending_events: pending.length,
+      ...(device === 'phone' && toolbarGeometry ? { toolbar: toolbarGeometry } : {}),
       recording_enabled: enabled,
     },
   }

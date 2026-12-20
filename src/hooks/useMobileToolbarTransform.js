@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { watchToolbarViewport } from '../utils/toolbarViewport'
 
 /**
  * Pure formula that returns the CSS transform string needed to keep a
@@ -57,14 +58,11 @@ export function useMobileToolbarTransform({ enabled, toolbarRef }) {
       rafId = requestAnimationFrame(apply)
     }
 
-    viewport.addEventListener('resize', schedule)
-    viewport.addEventListener('scroll', schedule)
-    schedule()
+    const stopWatching = watchToolbarViewport(window, schedule)
 
     return () => {
+      stopWatching()
       if (rafId !== null) cancelAnimationFrame(rafId)
-      viewport.removeEventListener('resize', schedule)
-      viewport.removeEventListener('scroll', schedule)
       // eslint-disable-next-line react-hooks/exhaustive-deps -- reading toolbarRef.current in cleanup is intentional: we reset whatever node is current
       const toolbar = toolbarRef.current
       if (toolbar) toolbar.style.transform = ''

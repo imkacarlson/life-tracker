@@ -71,6 +71,34 @@ test('mobile toolbar is visible and pinned to the bottom of the viewport @mobile
   expect(Math.abs(bottomGap)).toBeLessThanOrEqual(2) // within safe-area / rounding
 })
 
+test('toolbar recovers when Android settles without a final viewport event @mobile', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Mobile-only test')
+  await page.setViewportSize({ width: 411, height: 765 })
+  const hash = `#nb=${seedIds.notebook.id}&sec=${seedIds.section.id}&pg=${seedIds.page.id}`
+  await waitForApp(page, hash, { expectedText: 'Keyboard toolbar test content' })
+
+  const toolbar = page.locator('.toolbar')
+  const bottom = () => toolbar.evaluate((el) => Math.round(el.getBoundingClientRect().bottom))
+  await expect.poll(bottom).toBe(765)
+
+  // Keep the real viewport event listeners. Only change the height reading,
+  // after the first focused frame has already used the old value.
+  await page.locator('.ProseMirror').evaluate(async (editor) => {
+    editor.blur()
+    editor.focus()
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    Object.defineProperty(window.visualViewport, 'height', { configurable: true, value: 465 })
+  })
+  await expect.poll(bottom).toBe(465)
+  await page.setViewportSize({ width: 411, height: 821 })
+  await expect.poll(bottom).toBe(465)
+  await page.evaluate(() => {
+    delete window.visualViewport.height
+    window.visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await expect.poll(bottom).toBe(821)
+})
+
 test('bold button works from the mobile toolbar @mobile', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'Mobile-only test')
 
