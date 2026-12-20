@@ -60,16 +60,48 @@ export function focus(doc, target) {
   return [{ node: n, i }]
 }
 
-export function panels(entries, title) {
+// Only join consecutive rows of the same table. Omitted rows can contain
+// unrelated private notes, so never fill a gap just to make a single image.
+function adjacentRows(entries) {
+  const groups = []
+  for (const entry of entries) {
+    const prev = groups.at(-1)
+    if (entry.row !== undefined && prev?.i === entry.i &&
+        prev.row + prev.node.content.length === entry.row) {
+      prev.node.content.push(...entry.node.content)
+    } else if (entry.row !== undefined) {
+      groups.push({ ...entry, node: { ...entry.node, content: [...entry.node.content] } })
+    } else groups.push(entry)
+  }
+  return groups
+}
+
+export function panels(entries, title, grouped = true) {
   const result = []
-  for (const { node, i, row } of entries) {
+  let lastIndex = -2, firstIndex = 0, used = 0
+  for (const { node, i, row } of grouped ? adjacentRows(entries) : entries) {
     const table = node.type === 'table', list = ['orderedList', 'taskList', 'bulletList'].includes(node.type)
     const parts = table || list ? node.content : [node]
     let chunk = [], size = 0, start = 0
     function flush() {
-      const caption = title + ' · block ' + (i + 1) + (table ? ' · row ' + ((row ?? start) + 1) : list ? ' · item ' + (start + 1) : '')
+      const caption = title + ' · block ' + (i + 1) + (table ? ' · row ' + ((row ?? 0) + start + 1) : list ? ' · item ' + (start + 1) : '')
       const content = table || list ? [{ ...node, content: chunk }] : chunk
-      result.push({ caption, doc: { type: 'doc', content } })
+      // A heading starts a new section and stays with its first chunk.
+      // Keep separate chunks from a long list/table on separate panels.
+      const previous = result.at(-1)
+      const headingOnly = previous?.doc.content.length === 1 && previous.doc.content[0].type === 'heading'
+      const nextBlock = grouped && i === lastIndex + 1 && start === 0 &&
+        node.type !== 'heading' && (row === undefined || row === 0)
+      if (nextBlock && (headingOnly || used + size <= 100)) {
+        previous.doc.content.push(...content)
+        previous.caption = title + ' · blocks ' + (firstIndex + 1) + '–' + (i + 1)
+        used += size
+      } else {
+        result.push({ caption, doc: { type: 'doc', content } })
+        firstIndex = i
+        used = size
+      }
+      lastIndex = row === undefined ? i : -2
       start += chunk.length
       chunk = []
       size = 0
@@ -86,7 +118,17 @@ export function panels(entries, title) {
   return result
 }
 
-export function review(pages) {
+function withHeading(entries, doc) {
+  return entries.flatMap((entry, index) => {
+    const i = entry.i - 1
+    const heading = doc.content?.[i]
+    if (heading?.type !== 'heading' || entries[index - 1]?.i === i ||
+        entry.node.type === 'heading' || (entry.row ?? 0) > 0) return [entry]
+    return [{ node: heading, i }, entry]
+  })
+}
+
+export function review(pages, grouped = true) {
   const result = []
   for (const p of pages) {
     const start = result.length
@@ -96,7 +138,8 @@ export function review(pages) {
       const entries = changed(p, side)
       if (!entries.length && (p.base?.title !== p.title || p.base?.section_id !== p.section_id))
         entries.push({ node: { type: 'paragraph', content: [{ type: 'text', text: meta.title }] }, i: 0 })
-      result.push(...panels(entries, side + ' · ' + meta.title).map(x => ({ ...x, side, page_id: p.id, assets: p.assets })))
+      const region = grouped ? withHeading(entries, meta.content) : entries
+      result.push(...panels(region, side + ' · ' + meta.title, grouped).map(x => ({ ...x, side, page_id: p.id, assets: p.assets })))
     }
     check(result.length > start, 'no_change')
   }

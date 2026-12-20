@@ -114,13 +114,17 @@ export async function handleDocuments(req, deps) {
           pages.push({ id: base.id, base, content: page.base.content, title: page.base.title, section_id: page.base.section_id, names: {} })
         }
         key = {}
-      } else pages = (await call('load', key)).payload.pages
+      } else {
+        const { payload } = await call('load', key)
+        pages = payload.pages
+        // Existing drafts must keep their original panel numbering until revised.
+        if (route === 'review.png') return await png(review(pages, payload.grouped === true), key)
+      }
       if (route === 'draft') {
         const p = pages.find(x => x.id === input.page_id)
         check(p, 'unknown_draft_page')
         return json({ page_id: p.id, ids: p.names, blocks: focus(p.content, input.target).map(x => inspect(x.node)) })
       }
-      if (route === 'review.png') return await png(review(pages), key)
       for (const p of pages) if (p.base) await read(p.id, p.base.updated_at)
     }
     if (route === 'undo') input.pages = []
@@ -170,7 +174,7 @@ export async function handleDocuments(req, deps) {
     const manifest = review(pages).map(({ caption, side, page_id }, panel) => ({ panel, caption, side, page_id }))
     const media = pages.some(p => Object.keys(p.assets ?? {}).length > 0)
     const web = pages.some(p => p.urls?.length)
-    const draft = await call('propose', { ...key, payload: { pages, media, web }, panels: manifest.length })
+    const draft = await call('propose', { ...key, payload: { pages, media, web, grouped: true }, panels: manifest.length })
     return json({ ...draft, panels: manifest, pages: pages.map(p => ({ page_id: p.id, title: p.title,
       section_id: p.section_id, previous_title: p.base?.title, previous_section_id: p.base?.section_id,
       ids: p.names, created: !p.base, added_urls: p.urls ?? [], references: p.links ?? [] })) })

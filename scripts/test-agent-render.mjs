@@ -10,7 +10,9 @@ if(process.env.TEST_CHROME){
   chromium.executablePath=async()=>process.env.TEST_CHROME
 }
 const doc=edit({type:'doc',content:[]},[
-  {op:'insert',at:{position:'end'},blocks:[{type:'table',local_id:'day',rows:[
+  {op:'insert',at:{position:'end'},blocks:[
+    {type:'heading',level:2,runs:[{text:'December 21, 2026'}]},
+    {type:'table',local_id:'day',rows:[
     [{blocks:[{type:'paragraph',runs:[{text:'ASAP',bold:true}]},
       {type:'bulletList',items:[{runs:[{text:'Review flight details '},{text:'[1]',underline:true,color:'#0d9488'}]},
         {runs:[{text:'Check in with the team',strike:true}]}]}]},
@@ -19,7 +21,10 @@ const doc=edit({type:'doc',content:[]},[
   {op:'setCellStyle',target:{local_id:'day',column:0},patch:{width:630,backgroundColor:'#ccfbf1'}},
   {op:'setCellStyle',target:{local_id:'day',column:1},patch:{width:320}}
 ])
-const [panel]=review([{id:'demo',content:doc,title:'Scratchpad',base:null}])
+const panels=review([{id:'demo',content:doc,title:'Scratchpad',base:null}])
+assert.equal(panels.length,1)
+const [panel]=panels
+assert.deepEqual(panel.doc.content.map(n=>n.type),['heading','table'])
 const {doc:content}=screenshot(panel)
 const png=await renderTrackerPng({content,fitContent:true,deviceScaleFactor:1})
 assert.equal(png.toString('ascii',1,4),'PNG')

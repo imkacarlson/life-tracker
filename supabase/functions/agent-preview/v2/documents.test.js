@@ -29,6 +29,33 @@ function make() {
 }
 const shade = { op: 'setCellStyle', target: { local_id: 'plan', row: 0, column: 0 }, patch: { backgroundColor: '#ccfbf1' } }
 describe('document edits', () => {
+  it('keeps a new scratchpad together without including the older day', () => {
+    const { doc } = make()
+    const next = edit(doc, [create])
+    const pages = [{ id: page, title: 'Notes', base: { content: doc, title: 'Notes' }, content: next }]
+    const result = review(pages)
+    expect(result).toHaveLength(1)
+    expect(result[0].doc.content).toEqual(next.content.slice(0, 2))
+    expect(review(pages, false)).toHaveLength(2)
+  })
+  it('groups consecutive paragraphs, keeping gaps, pages and sections separate', () => {
+    const doc = edit(empty, [{ op: 'insert', at: { position: 'end' }, blocks:
+      [p('one'), p('two'), p('three'), p('private'), p('five'), ...create.blocks] }])
+    const base = { title: 'Notes', content: { type: 'doc', content: [doc.content[3]] } }
+    const panels = review([{ id: page, title: 'Notes', base, content: doc },
+      { id: 'other', title: 'Other', content: make().doc }])
+    expect(panels.map(x => x.doc.content.length)).toEqual([3, 1, 2, 2])
+    expect(JSON.stringify(panels)).not.toContain('private')
+  })
+  it('keeps a heading with the first part of a long table and preserves every row', () => {
+    const { doc } = make()
+    const table = doc.content[1]
+    table.content = Array.from({ length: 40 }, () => table.content[0])
+    const panels = review([{ id: page, title: 'Notes', content: doc }])
+    expect(panels.length).toBeGreaterThan(1)
+    expect(panels[0].doc.content.map(n => n.type)).toEqual(['heading', 'table'])
+    expect(panels.flatMap(x => x.doc.content.at(-1).content)).toEqual(table.content)
+  })
   it('keeps review coverage stable when JSONB reorders keys', () => {
     const { doc } = make()
     const content = JSON.parse(JSON.stringify(doc, (_key, value) =>
@@ -54,7 +81,9 @@ describe('document edits', () => {
     const { doc, names } = make()
     const result = edit(doc, [{ op: 'move', id: names.a, at: { id: names.plan, row: 1, column: 0, position: 'inside' } }])
     expect(locate(result, names.a).path).toContain(result.content[1].content[1])
-    expect(review([{ id: page, title: 'X', base: { title: 'X', content: doc }, content: result }])).toHaveLength(4)
+    const panels = review([{ id: page, title: 'X', base: { title: 'X', content: doc }, content: result }])
+    expect(panels.map(x => x.side)).toEqual(['before', 'after'])
+    expect(panels.map(x => x.doc)).toEqual([doc, result])
     schema.nodeFromJSON(result).check()
   })
   it('disallows unauthorized media and unsafe web links', async() => {
