@@ -114,7 +114,7 @@ export function estimateRemainingMinutes(game: ScoreboardGame, league: string): 
  *  - a game in progress with lots left  → 60
  *  - a game in progress nearly over     → 15
  *  - delayed / postponed / suspended    → 120 (back off, don't spin)
- *  - only scheduled games               → sleep until the earliest start
+ *  - scheduled games                    → skip the early part of regulation
  *  - nothing today                      → sleep a day
  */
 export function nextPollDelayMinutes(
@@ -140,7 +140,15 @@ export function nextPollDelayMinutes(
       const untilStart = (Math.min(...starts) - now.getTime()) / 60000
       // A start time that has passed while the game is still "pre" means a
       // pending first pitch — check back on the normal live cadence.
-      return clampDelay(untilStart)
+      // Use the scheduled start already on the scoreboard. No extra schedule
+      // request. Leave a margin for quick games and check early for doubleheaders.
+      if (untilStart <= 0) return LIVE_POLL_MINUTES
+      const firstCheck: Record<string, number> = {
+        nba: 105, nhl: 90, nfl: 120, 'college-football': 120,
+        'mens-college-basketball': 75, 'womens-college-basketball': 75,
+        mlb: 75, 'usa.nwsl': 75,
+      }
+      return clampDelay(untilStart + (firstCheck[league] ?? 0))
     }
   }
 

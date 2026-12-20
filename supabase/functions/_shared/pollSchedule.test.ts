@@ -94,13 +94,15 @@ describe('nextPollDelayMinutes', () => {
     expect(nextPollDelayMinutes([done], 'mlb', NOW)).toBe(MAX_POLL_MINUTES)
   })
 
-  it('sleeps until the start of a scheduled game', () => {
+  it('skips early play using the scheduled start and league', () => {
     const upcoming = game({
       state: 'pre',
       statusName: 'STATUS_SCHEDULED',
       startTime: '2026-08-29T23:05:00Z', // 3h05m out
     })
-    expect(nextPollDelayMinutes([upcoming], 'mlb', NOW)).toBe(185)
+    expect(nextPollDelayMinutes([upcoming], 'mlb', NOW)).toBe(260)
+    expect(nextPollDelayMinutes([upcoming], 'nba', NOW)).toBe(290)
+    expect(nextPollDelayMinutes([upcoming], 'unknown', NOW)).toBe(185)
   })
 
   it('picks the earliest of several scheduled games', () => {
@@ -108,7 +110,7 @@ describe('nextPollDelayMinutes', () => {
       game({ id: 'a', state: 'pre', startTime: '2026-08-30T02:00:00Z' }),
       game({ id: 'b', state: 'pre', startTime: '2026-08-29T22:00:00Z' }),
     ]
-    expect(nextPollDelayMinutes(games, 'mlb', NOW)).toBe(120)
+    expect(nextPollDelayMinutes(games, 'mlb', NOW)).toBe(195)
   })
 
   it('never sleeps less than the live cadence for a start time already passed', () => {
@@ -136,7 +138,7 @@ describe('nextPollDelayMinutes', () => {
       game({ id: 'a', state: 'pre', statusName: 'STATUS_POSTPONED', startTime: '2026-08-29T20:30:00Z' }),
       game({ id: 'b', state: 'pre', statusName: 'STATUS_SCHEDULED', startTime: '2026-08-29T23:00:00Z' }),
     ]
-    expect(nextPollDelayMinutes(games, 'mlb', NOW)).toBe(180)
+    expect(nextPollDelayMinutes(games, 'mlb', NOW)).toBe(255)
   })
 
   it('follows the game closest to finishing when two are live', () => {

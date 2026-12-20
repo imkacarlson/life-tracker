@@ -11,10 +11,11 @@
 
 import { ESPN_HOST, ESPN_USER_AGENT } from '../_shared/espnParams.ts'
 import type { Team } from './espn.ts'
+import type { EspnCache } from './espnCache.ts'
 import { type MarketOdds, startOddsLookup } from './kalshi.ts'
 
 /**
- * One request's cap. All the requests run in parallel, so this is also the
+ * Shared deadline for parallel requests and any follow-up fallback. This is the
  * most the card can add to one email's send time. Kept short because the edge
  * worker is killed at 150s and the run budget in index.ts assumes ~30s of
  * non-Gemini work.
@@ -314,11 +315,13 @@ export function parseNextGame(
 
 // --- Fetching ---------------------------------------------------------------
 
-async function getJson(url: string): Promise<unknown | null> {
+async function getJson(url: string, signal: AbortSignal, kind: string): Promise<any> {
+  if (signal.aborted) return null
   try {
+    console.log('ESPN request', kind)
     const resp = await fetch(url, {
       headers: { 'User-Agent': ESPN_USER_AGENT, 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(CONTEXT_FETCH_TIMEOUT_MS),
+      signal,
     })
     if (!resp.ok) {
       await resp.text().catch(() => '')
@@ -332,6 +335,16 @@ async function getJson(url: string): Promise<unknown | null> {
   }
 }
 
+async function cachedJson(store: EspnCache, key: string, url: string, signal: AbortSignal, minutes: number) {
+  const saved = await store.read(key, url)
+  if (saved) return saved
+  const data = await getJson(url, signal, key)
+  if (data && (data.team || data.children || data.standings || Array.isArray(data.events))) {
+    await store.write(key, url, data, minutes)
+  }
+  return data
+}
+
 /**
  * Standings and next game for the email card. Never throws; a missing piece is
  * null and the email leaves that section out.
@@ -341,35 +354,42 @@ export async function fetchTeamContext(
   gameId: string,
   lastOpponentId: string | null,
   now: Date,
+  store: EspnCache,
+  rawGame: unknown,
 ): Promise<TeamContext> {
   const base = `${ESPN_HOST}/apis/site/v2/sports/${team.sport}/${team.league}/teams/${team.espn_team_id}`
 
-  // The team endpoint is only a fallback, but fetching it up front keeps the
-  // worst case at one timeout instead of two.
+  const signal = AbortSignal.timeout(CONTEXT_FETCH_TIMEOUT_MS)
   const level = STANDINGS_LEVEL[team.league]
   const standingsUrl =
     `${ESPN_HOST}/apis/v2/sports/${team.sport}/${team.league}/standings` + (level ? `?level=${level}` : '')
 
   const lookupOdds = startOddsLookup(team.league)
 
-  const [standingsJson, scheduleJson, teamJson] = await Promise.all([
-    getJson(standingsUrl),
-    getJson(`${base}/schedule`),
-    getJson(base),
+  const [standingsJson, scheduleJson] = await Promise.all([
+    cachedJson(store, 'standings:' + team.league, standingsUrl, signal, 10),
+    cachedJson(store, 'schedule:' + team.name, `${base}/schedule`, signal, 60),
   ])
 
   // The schedule only lists the current season type, so a playoff game can be
   // missing from it (the Spirit on 2026-11-12). The team endpoint's
   // `nextEvent` covers that case.
-  const nextGame =
-    parseNextGame((scheduleJson as any)?.events, team.league, team.espn_team_id, now, gameId) ??
-    parseNextGame((teamJson as any)?.team?.nextEvent, team.league, team.espn_team_id, now, gameId)
-
-  const espnTeam = (teamJson as any)?.team
+  let nextGame = parseNextGame(scheduleJson?.events, team.league, team.espn_team_id, now, gameId)
+  const competitors = (rawGame as any)?.competitions?.[0]?.competitors
+  const identity = Array.isArray(competitors)
+    ? competitors.find((c: any) => String(c?.team?.id) === team.espn_team_id)?.team
+    : null
+  const abbreviation = identity?.abbreviation || scheduleJson?.team?.abbreviation
+  const location = identity?.location || scheduleJson?.team?.location
+  const needsIdentity = lookupOdds && !(team.league.includes('college') ? location : abbreviation)
+  const fallback = !nextGame || needsIdentity
+    ? (await cachedJson(store, 'team:' + team.name, base, signal, 30))?.team
+    : null
+  nextGame ??= parseNextGame(fallback?.nextEvent, team.league, team.espn_team_id, now, gameId)
   const marketOdds = lookupOdds
     ? await lookupOdds({
-        abbreviation: typeof espnTeam?.abbreviation === 'string' ? espnTeam.abbreviation : null,
-        location: typeof espnTeam?.location === 'string' ? espnTeam.location : null,
+        abbreviation: abbreviation || fallback?.abbreviation || null,
+        location: location || fallback?.location || null,
       })
     : null
 

@@ -37,6 +37,7 @@ import { decideNotifyAction, decideSendAction } from './notifyState.ts'
 import { type CardData, lastOpponentId } from './emailCard.ts'
 import { type GeminiAttempt, generateSummary, parseInsight } from './summary.ts'
 import { fetchTeamContext } from './teamContext.ts'
+import { createEspnCache, type EspnCache } from './espnCache.ts'
 
 const HEALTH_ID = 'espn'
 const RETENTION_DAYS = 7
@@ -250,6 +251,8 @@ Deno.serve(async (req) => {
   // SUMMARY_GAME_BUDGET_MS.
   const runStartedAtMs = Date.now()
   const notifyKeys = {
+    espnCache: createEspnCache(supabase),
+    skipEspn: isBackedOff(currentHealth, now),
     resendApiKey,
     googleApiKey,
     summaryRunDeadline: runStartedAtMs + SUMMARY_RUN_BUDGET_MS,
@@ -338,7 +341,7 @@ Deno.serve(async (req) => {
 
     let games
     try {
-      games = await fetchTeamGames(team, now, cache)
+      games = await fetchTeamGames(team, now, cache, undefined, notifyKeys.espnCache)
     } catch (err) {
       if (err instanceof EspnFetchError) {
         fetchError = err
@@ -465,6 +468,8 @@ type NotifyOutcome = {
 }
 
 type NotifyKeys = {
+  espnCache: EspnCache
+  skipEspn: boolean
   resendApiKey: string
   googleApiKey: string | undefined
   summaryRunDeadline: number
@@ -681,12 +686,12 @@ async function gatherCardData(
 ): Promise<CardData> {
   // Late in a long run, send the card without standings rather than risk the
   // worker being killed before the email goes out.
-  const skipEspn = Date.now() - keys.runStartedAtMs > CARD_DATA_CUTOFF_MS
+  const skipEspn = keys.skipEspn || Date.now() - keys.runStartedAtMs > CARD_DATA_CUTOFF_MS
 
   const [context, previous] = await Promise.all([
     skipEspn
       ? Promise.resolve({ standings: null, nextGame: null, marketOdds: null })
-      : fetchTeamContext(team, game.espnGameId, lastOpponentId(team, game), new Date()),
+      : fetchTeamContext(team, game.espnGameId, lastOpponentId(team, game), new Date(), keys.espnCache, game.rawData),
     supabase
       .from('score_history')
       .select('ai_summary')

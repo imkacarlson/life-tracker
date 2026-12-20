@@ -10,6 +10,7 @@ import {
   isLeagueInSeason,
 } from '../_shared/espnParams.ts'
 import type { ScoreboardGame } from '../_shared/pollSchedule.ts'
+import type { EspnCache } from './espnCache.ts'
 
 export type Team = {
   id: string
@@ -63,12 +64,22 @@ export type ScoreboardCache = Map<string, unknown[]>
 
 export const createScoreboardCache = (): ScoreboardCache => new Map()
 
-async function fetchScoreboardEvents(url: string, cache: ScoreboardCache): Promise<unknown[]> {
+async function fetchScoreboardEvents(
+  url: string, cache: ScoreboardCache, store?: EspnCache, yesterdayKey?: string,
+): Promise<unknown[]> {
   const cached = cache.get(url)
   if (cached) return cached
+  if (store && yesterdayKey) {
+    const saved = await store.read(yesterdayKey, url)
+    if (Array.isArray(saved)) {
+      cache.set(url, saved)
+      return saved
+    }
+  }
 
   let resp: Response
   try {
+    console.log('ESPN request', yesterdayKey ? 'previous scoreboard' : 'current scoreboard')
     resp = await fetch(url, {
       headers: {
         'User-Agent': ESPN_USER_AGENT,
@@ -89,8 +100,15 @@ async function fetchScoreboardEvents(url: string, cache: ScoreboardCache): Promi
     )
   }
 
-  const data = await resp.json()
-  const events = Array.isArray(data?.events) ? data.events : []
+  const data = await resp.json().catch(() => null)
+  if (!Array.isArray(data?.events)) throw new EspnFetchError('Malformed ESPN scoreboard', resp.status)
+  const events = data.events
+  // Never freeze an overnight game, including a delayed start. Recheck empty
+  // boards sooner in case the provider temporarily omitted a result.
+  if (store && yesterdayKey && events.every((e: any) =>
+    e?.competitions?.[0]?.status?.type?.completed === true)) {
+    await store.write(yesterdayKey, url, events, events.length ? 1440 : 60)
+  }
   cache.set(url, events)
   return events
 }
@@ -118,6 +136,7 @@ export async function fetchTeamGames(
   now: Date,
   cache: ScoreboardCache,
   lookbackMs = 24 * 60 * 60 * 1000,
+  store?: EspnCache,
 ): Promise<TeamGames> {
   if (!isLeagueInSeason(team.league, now)) {
     return { all: [], completed: [] }
@@ -125,8 +144,9 @@ export async function fetchTeamGames(
 
   const urls = buildScoreboardUrls(team.sport, team.league, now)
   const events: unknown[] = []
-  for (const url of urls) {
-    events.push(...(await fetchScoreboardEvents(url, cache)))
+  for (const [index, url] of urls.entries()) {
+    const key = index === 0 ? undefined : 'previous:' + team.league
+    events.push(...(await fetchScoreboardEvents(url, cache, store, key)))
   }
 
   const all: ScoreboardGame[] = []
