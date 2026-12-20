@@ -161,9 +161,18 @@ export async function renderTrackerPng({
 
     // Short before/after excerpts should not include the unused viewport.
     if (fitContent && !ids.length) {
+      if (await page.evaluate(() => [...document.images].some(img => !img.complete || !img.naturalWidth))) {
+        throw new Error('Preview image failed to load')
+      }
       const root = await page.$('.render-root')
       if (!root) throw new Error('Preview content missing')
-      return Buffer.from(await root.screenshot({ type: 'png' }))
+      const clip = await root.evaluate(el => ({
+        x: 0, y: 0, width: el.scrollWidth, height: el.scrollHeight,
+      }))
+      if (clip.width * clip.height * deviceScaleFactor ** 2 > 32000000) {
+        throw new Error('Preview exceeds pixel budget')
+      }
+      return Buffer.from(await page.screenshot({ type: 'png', clip, captureBeyondViewport: true }))
     }
     let clip = null
     if (ids.length) {
