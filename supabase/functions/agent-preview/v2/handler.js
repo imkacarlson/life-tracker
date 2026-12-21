@@ -1,7 +1,7 @@
 import { readerHash } from '../../_shared/agentAccess.ts'
 import { check, Fault, inspect, isId, locate, marks, blocks, validText } from './model.js'
 import { edit, operations } from './edit.js'
-import { focus, review, sameContent, screenshot } from './review.js'
+import { describePanel, focus, review, sameContent, screenshot } from './review.js'
 import { defaults, layoutOptions, layoutPanels } from './layout.js'
 import { prepareAssets, uploadAssets } from './assets.js'
 
@@ -178,7 +178,7 @@ export async function handleDocuments(req, deps) {
       p.content = edit(p.content, ops, refs, p.names, sources, uploads)
       check(p.content.content.length, 'empty_page')
     }
-    const manifest = review(pages, true, preview).map(({ caption, side, page_id }, panel) => ({ panel, caption, side, page_id }))
+    const manifest = review(pages, true, preview).map(describePanel)
     const media = pages.some(p => Object.keys(p.assets ?? {}).length > 0)
     const web = pages.some(p => p.urls?.length)
     const draft = await call('propose', { ...key, payload: { pages, media, web, grouped: true, preview }, panels: manifest.length })

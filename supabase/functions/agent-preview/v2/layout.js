@@ -1,15 +1,16 @@
 import { findPlacementPath } from '../../_shared/sectionTitle.ts'
 import { check, lineTypes, lists, walk } from './model.js'
 
-export const defaults = { width: 768, targetHeight: 1800, context: 0, compare: false }
+export const defaults = { width: 768, targetHeight: 1800, context: 0, compare: false, compact: false }
 
 export function layoutOptions(input = {}, prior = defaults) {
   check(input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(key => Object.hasOwn(defaults, key)), 'invalid_preview')
-  const options = { ...prior, ...input }
+  const options = { ...defaults, ...prior, ...input }
   const valid = (n, min, max) => Number.isInteger(n) && n >= min && n <= max
   check(valid(options.width, 360, 1440) && valid(options.targetHeight, 300, 3600) &&
-    valid(options.context, 0, 3) && typeof options.compare === 'boolean', 'invalid_preview')
+    valid(options.context, 0, 3) && typeof options.compare === 'boolean' &&
+    typeof options.compact === 'boolean', 'invalid_preview')
   return options
 }
 

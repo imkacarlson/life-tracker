@@ -1,7 +1,8 @@
-import { check, locate, walk, lineTypes } from './model.js'
+import { check, locate, walk, lineTypes, isId } from './model.js'
 import { cell } from './edit.js'
 import { previewImages } from './assets.js'
 import { layoutPanels, needsOriginal } from './layout.js'
+import { excerpts, listItem } from './excerpts.js'
 
 // Postgres JSONB may reorder object keys between propose and review.
 // Array order is significant, object key order is not.
@@ -16,7 +17,7 @@ export function sameContent(a, b) {
 
 // Diff at block granularity, then isolate changed rows of stable tables.
 // Preserve the original cell widths and neighboring columns for context.
-function changed(page, side) {
+function changed(page, side, compact) {
   const before = page.base?.content.content ?? [], after = page.content.content
   const [nodes, others] = side === 'before' ? [before, after] : [after, before]
   const lookup = new Map(others.map((n, i) => [n.attrs?.id, { n, i }]))
@@ -35,11 +36,16 @@ function changed(page, side) {
       if (previous.get(node.attrs?.id) === current.get(node.attrs?.id)) return []
       return [{ node, i }]
     }
+    const moved = previous.get(node.attrs?.id) !== current.get(node.attrs?.id)
+    if (compact && moved) return [{ node, i }]
+    const select = (a, b, row) => (compact ? excerpts(a, b, sameContent) : [a])
+      .map(part => ({ node: part, i, row }))
     if (node.type === 'table' && other?.type === 'table' && node.content.length === other.content.length) {
       const rows = node.content.flatMap((row, j) => sameContent(row, other.content[j]) ? [] : [j])
-      if (rows.length) return rows.map(j => ({ node: { ...node, content: [node.content[j]] }, i, row: j }))
+      if (rows.length) return rows.flatMap(j => select({ ...node, content: [node.content[j]] },
+        { ...other, content: [other.content[j]] }, j))
     }
-    return [{ node, i }]
+    return select(node, other)
   })
 }
 
@@ -47,6 +53,10 @@ export function focus(doc, target) {
   if (!target) return doc.content.map((node, i) => ({ node, i }))
   const { n, path } = locate(doc, target.id)
   const i = doc.content.indexOf(path[1] ?? n)
+  if (target.listItem !== undefined) {
+    check(target.listItem === true && !target.section && target.row === undefined)
+    return [{ node: listItem(doc, target.id), i }]
+  }
   if (target.section) {
     check(n.type === 'heading' && path.length === 1)
     let end = i + 1
@@ -137,7 +147,7 @@ export function review(pages, grouped = true, options) {
       if (!p.base && side === 'before') continue
       if (options && side === 'before' && !options.compare && !needsOriginal(p, sameContent)) continue
       const meta = side === 'before' ? p.base : p
-      const entries = changed(p, side)
+      const entries = changed(p, side, options?.compact && !options.context)
       if (!entries.length && (p.base?.title !== p.title || p.base?.section_id !== p.section_id))
         entries.push({ node: { type: 'paragraph', content: [{ type: 'text', text: meta.title }] }, i: 0 })
       const region = grouped ? withHeading(entries, meta.content) : entries
@@ -148,8 +158,17 @@ export function review(pages, grouped = true, options) {
     }
     check(result.length > start, 'no_change')
   }
+  if (result.length > 32 && options?.compact) return review(pages, grouped, { ...options, compact: false })
   check(result.length > 0 && result.length <= 32, 'no_change_or_too_many_panels')
   return result
+}
+
+export function describePanel({ caption, side, page_id, doc }, panel) {
+  const line_ids = []
+  walk(doc, n => {
+    if (lineTypes.includes(n.type) && isId(n.attrs?.id)) line_ids.push(n.attrs.id)
+  })
+  return { panel, caption, side, page_id, line_ids }
 }
 
 export function screenshot(panel) {
