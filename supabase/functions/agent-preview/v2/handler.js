@@ -7,8 +7,9 @@ import { prepareAssets, uploadAssets } from './assets.js'
 
 const headers = { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' }
 const json = (data, status = 200) => Response.json(data, { headers, status })
-const routes = ['capabilities', 'inspect', 'render.png', 'propose', 'revise', 'review.png', 'commit', 'status', 'undo', 'draft']
-const limits = { bytes: 65536, pages: 4, operations_per_page: 50, panels: 32, minutes: 15 }
+const routes = ['capabilities', 'inspect', 'render.png', 'validate', 'propose', 'revise', 'review.png', 'commit', 'status', 'undo', 'draft']
+const limits = { bytes: 65536, pages: 4, operations_per_page: 50, panels: 32, minutes: 15,
+  pending_drafts: 10, counted_reads_per_minute: 30 }
 
 async function body(req) {
   const reader = req.body?.getReader()
@@ -94,7 +95,10 @@ export async function handleDocuments(req, deps) {
         next_offset: offset + 50 < entries.length ? offset + 50 : null })
     }
     let pages = [], key = {}, priorPreview
-    if (route !== 'propose') {
+    if (route === 'validate') {
+      check(caps.write, 'denied', 403)
+      check(input.draft_id === undefined && input.revision === undefined, 'new_proposal_only', 400)
+    } else if (route !== 'propose') {
       check(isId(input.draft_id) && isId(input.revision), 'revision_required')
       key = { draft_id: input.draft_id, revision: input.revision }
       if (route === 'status') return json(await call('status', key))
@@ -179,6 +183,11 @@ export async function handleDocuments(req, deps) {
       check(p.content.content.length, 'empty_page')
     }
     const manifest = review(pages, true, preview).map(describePanel)
+    // Exercise the real editor and layout without allocating a draft or issuing review credentials.
+    if (route === 'validate') {
+      check(caps.add_web_links || !pages.some(p => p.urls?.length), 'denied', 403)
+      return json({ valid: true, panel_count: manifest.length })
+    }
     const media = pages.some(p => Object.keys(p.assets ?? {}).length > 0)
     const web = pages.some(p => p.urls?.length)
     const draft = await call('propose', { ...key, payload: { pages, media, web, grouped: true, preview }, panels: manifest.length })
@@ -186,7 +195,14 @@ export async function handleDocuments(req, deps) {
       section_id: p.section_id, previous_title: p.base?.title, previous_section_id: p.base?.section_id,
       ids: p.names, created: !p.base, added_urls: p.urls ?? [], references: p.links ?? [] })) })
   } catch (e) {
-    if (e instanceof Fault) return json({ error: e.message }, e.status)
+    if (e instanceof Fault) {
+      const failure = { error: e.message }
+      if (e.status === 429) {
+        if (['read_denied', 'access_denied'].includes(e.message)) return json({ ...failure, limit: 'reads', window_seconds: 60 }, 429)
+        if (e.message === 'rate_limited') return json({ ...failure, limit: 'pending_drafts', draft_minutes: limits.minutes }, 429)
+      }
+      return json(failure, e.status)
+    }
     if (e instanceof TypeError || e instanceof SyntaxError) return json({ error: 'invalid_request' }, 400)
     return json({ error: 'unavailable' }, 503)
   }

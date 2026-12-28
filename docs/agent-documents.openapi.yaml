@@ -58,6 +58,22 @@ paths:
             image/png:
               schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Error' }
+  /validate:
+    post:
+      operationId: validateChanges
+      summary: Check a new proposal and count panels without creating a draft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Proposal' }
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        default: { $ref: '#/components/responses/Error' }
   /propose:
     post:
       operationId: proposeChanges

@@ -46,6 +46,16 @@ it('walks the handoff examples through revision, review, commit and reviewed und
     }), deps)
   }
   expect(await (await call('capabilities', {})).text()).not.toContain('private')
+  const validation = await call('validate', proposal)
+  expect(await validation.json()).toMatchObject({ valid: true, panel_count: expect.any(Number) })
+  expect(draft).toBeUndefined()
+  expect(page.content.content).toHaveLength(0)
+  const read = deps.fetchPages
+  deps.fetchPages = async () => ({ status: 429 })
+  const limited = await call('validate', proposal)
+  expect(limited.status).toBe(429)
+  expect(await limited.json()).toMatchObject({ limit: 'reads', window_seconds: 60 })
+  deps.fetchPages = read
   const first = await (await call('propose', proposal)).json()
   const initial = { draft_id: first.draft_id, revision: first.revision }
   const revised = await (await call('revise', { ...initial, pages: [{ page_id, operations: [move] }] })).json()
