@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { supabase } from '../lib/supabase'
 import { readPageDraft, clearPageDraft } from '../utils/localDrafts'
-import { detectConflict } from '../utils/draftHelpers'
+import { classifyDraft } from '../utils/draftHelpers'
 import { runSupabaseQueryWithRetry } from '../utils/supabaseRetry'
 import { withTimeout } from '../utils/promiseTimeout'
 import { getSectionPages } from '../utils/sectionPages'
@@ -126,7 +126,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       // including late ones that arrive after a newer save has gone through.
       if (incomingTs && hasSeenVersion(pageId, incomingTs)) return
 
-      const isDirty = hasLocalChanges(pageId)
+      const isDirty = hasLocalChanges(pageId) || draftConflictRef.current?.pageId === pageId
 
       if (isDirty) {
         // Keep the old version token. The pending save must compare against the
@@ -143,9 +143,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
         const applied = applier ? await applier(pageId, row.content) : true
         if (!applied || hasLocalChanges(pageId)) return
         setPageContent(pageId, row.content, incomingTs)
-      } else if (incomingTs) {
-        setKnownUpdatedAt(pageId, incomingTs)
-      }
+      } else return
       if (typeof row.title === 'string') {
         setPages((prev) =>
           prev.map((item) => (item.id === pageId ? { ...item, title: row.title, updated_at: incomingTs } : item)),
@@ -157,7 +155,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
         }
       }
     },
-    [hasSeenVersion, hasLocalChanges, setKnownUpdatedAt, setPageContent],
+    [hasSeenVersion, hasLocalChanges, setPageContent],
   )
   // Applying a remote version is async (image URLs get signed first), so run
   // them one at a time; otherwise two quick updates could trip over each other.
@@ -229,7 +227,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     if (draftConflict?.pageId === activePageId) {
       return { ...activePageServer, content: serverContent }
     }
-    if (!activeDraft) {
+    if (!activeDraft || activeDraft.pageId !== activePageId) {
       return { ...activePageServer, content: serverContent }
     }
     return {
@@ -272,27 +270,23 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       setDraftConflict(null)
       return
     }
+    // The queue owns in-flight edits, including unconfirmed background saves.
+    // Only recover from storage after the queue has settled.
+    if (hasLocalChanges(activePageId)) return
     const draft = readPageDraft(activePageId)
-    // Conflict detection requires the server content — only run once the cache has loaded.
-    const contentEntry = pageContentCacheRef.current[activePageId]
-    const serverContentLoaded = contentEntry?.status === PAGE_CONTENT_STATUS.LOADED
-    const serverRowForConflict = serverContentLoaded
-      ? { ...activePageServer, content: contentEntry.content ?? null }
+    const entry = pageContentCache[activePageId]
+    const server = activePageServer && entry?.status === PAGE_CONTENT_STATUS.LOADED
+      ? { content: entry.content, updated_at: entry.updatedAt, title: entry.title ?? activePageServer.title }
       : null
-    const conflict = detectConflict(activePageId, serverRowForConflict, draft)
-    // Do not classify or clear a draft until both content and the OCC version
-    // have arrived. The content request can beat the section metadata request
-    // on slower clients; treating that partial row as conflict-free can erase
-    // a real conflict before updated_at is available.
-    const serverVersionLoaded = Boolean(serverRowForConflict?.updated_at)
-    if (draft && !conflict && serverVersionLoaded) {
-      clearPageDraft(activePageId)
-      setActiveDraft(null)
-    } else {
-      setActiveDraft(draft)
+    const result = classifyDraft(activePageId, server, draft)
+    if (result.kind === 'saved') clearPageDraft(activePageId)
+    setActiveDraft(draft && result.kind !== 'saved' ? { ...draft, pageId: activePageId } : null)
+    setDraftConflict(result.conflict ?? null)
+    if (result.kind === 'retry' && getKnownUpdatedAt(activePageId) === draft.baseUpdatedAt) {
+      scheduleSave(draft.content, draft.title ?? server.title, activePageId)
     }
-    setDraftConflict(conflict)
-  }, [activePageId, activePageServer, pageContentCache, draftInvalidation])
+  }, [activePageId, activePageServer, pageContentCache, draftInvalidation,
+    getKnownUpdatedAt, hasLocalChanges, scheduleSave])
 
   useEffect(() => {
     pagesRef.current = pages
@@ -333,9 +327,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       }
 
       const nextPages = (data ?? []).map(toClientPage)
-      nextPages.forEach((page) => {
-        if (page?.id && page?.updated_at) setKnownUpdatedAt(page.id, page.updated_at)
-      })
+      // Metadata alone must never advance the version of a cached document.
       setPages(nextPages)
       setLoadedPagesSectionId(sectionId)
       seedSectionPages(sectionId, nextPages)
@@ -353,7 +345,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       }
       setDataLoading(false)
     },
-    [seedSectionPages, selectSection, selectPage, setKnownUpdatedAt, userId],
+    [seedSectionPages, selectSection, selectPage, userId],
   )
 
   useEffect(() => {

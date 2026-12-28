@@ -108,7 +108,7 @@ export function usePageContentCache(userId) {
         const { data, error } = await runSupabaseQueryWithRetry(() =>
           supabase
             .from('pages')
-            .select('content, updated_at')
+            .select('content, updated_at, title')
             .eq('id', pageId)
             .single(),
         )
@@ -134,6 +134,8 @@ export function usePageContentCache(userId) {
             [pageId]: {
               status: PAGE_CONTENT_STATUS.LOADED,
               content,
+              updatedAt: data?.updated_at,
+              title: data?.title,
               error: null,
               loadedAt: Date.now(),
             },
@@ -167,6 +169,7 @@ export function usePageContentCache(userId) {
           [pageId]: {
             status: PAGE_CONTENT_STATUS.LOADED,
             content: content ?? null,
+            updatedAt,
             error: null,
             loadedAt: Date.now(),
           },

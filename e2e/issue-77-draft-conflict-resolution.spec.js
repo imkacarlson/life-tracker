@@ -106,6 +106,31 @@ test.describe('Issue #77 draft conflict resolution', () => {
     return testPage
   }
 
+  test('reopens and syncs an offline draft when its base revision is unchanged', async ({ page }) => {
+    const { client, userId } = supabaseInfo
+    const target = await createPage(client, userId, sectionId, 'Offline demo', SERVER_CONTENT)
+    const { data, error } = await client.from('pages').select('updated_at').eq('id', target.id).single()
+    if (error) throw error
+    await page.goto('/')
+    await page.waitForSelector('.app:not(.app-auth)', { timeout: 15000 })
+    const key = 'lifeTracker:draft:page:' + target.id
+    const draft = {
+      title: 'Offline demo',
+      content: DRAFT_CONTENT,
+      baseUpdatedAt: data.updated_at,
+      ts: Date.now() - 3600000,
+    }
+    await page.evaluate(({ key, draft }) => {
+      localStorage.setItem(key, JSON.stringify(draft))
+    }, { key, draft })
+    await waitForApp(page, '/#pg=' + target.id)
+    await expect(page.locator('.ProseMirror')).toContainText('STALE DRAFT CONTENT')
+    await expect(page.locator('.conflict-modal')).not.toBeVisible()
+    await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key), { timeout: 10000 }).toBeNull()
+    const saved = await client.from('pages').select('content').eq('id', target.id).single()
+    expect(saved.data?.content).toEqual(DRAFT_CONTENT)
+  })
+
   test('Use server version replaces editor content and shows Saved status', async ({ page }) => {
     const tp = await setupConflict(page)
     test.skip(!tp, 'Could not set up conflict scenario (missing seed section)')

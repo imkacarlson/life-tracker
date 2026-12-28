@@ -6,12 +6,11 @@ function ConflictModal({ conflict, onUseServer, onUseDraft }) {
       <div className="ai-insert-modal conflict-modal">
         <h3>Draft conflict detected</h3>
         <p className="subtle">
-          A local draft exists for this page, but the server has a newer version.
-          Choose which version to keep.
+          This device and the server have different edits. Choose which version to keep.
         </p>
         <div className="conflict-timestamps">
-          <p>Server version: {new Date(conflict.serverUpdatedAt).toLocaleString()}</p>
-          <p>Local draft: {new Date(conflict.draftTs).toLocaleString()}</p>
+          <p>Server page updated: {new Date(conflict.serverUpdatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })}</p>
+          <p>Edited on this device: {new Date(conflict.draftTs).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })}</p>
         </div>
         <div className="ai-insert-actions">
           <button type="button" className="ghost" onClick={onUseDraft}>

@@ -85,7 +85,7 @@ describe('save queue debounce and drafts', () => {
     await vi.advanceTimersByTimeAsync(250)
     expect(writeDraft).toHaveBeenCalledWith(
       'page-a',
-      expect.objectContaining({ title: 'Draft', content: nextPayload.content }),
+      expect.objectContaining({ baseUpdatedAt: 'server-old-a', title: 'Draft', content: nextPayload.content }),
     )
 
     await vi.advanceTimersByTimeAsync(1750)
@@ -104,7 +104,7 @@ describe('save queue debounce and drafts', () => {
 
     expect(writeDraft).toHaveBeenCalledWith(
       'page-a',
-      expect.objectContaining({ title: 'Flush', content: nextPayload.content }),
+      expect.objectContaining({ baseUpdatedAt: 'server-old-a', title: 'Flush', content: nextPayload.content }),
     )
     expect(persistPage).toHaveBeenCalledTimes(1)
   })
@@ -254,7 +254,7 @@ describe('beacon acknowledgement', () => {
     expect(controller.hasLocalChanges('page-a')).toBe(false)
   })
 
-  it('rewinds the version and surfaces a conflict when the beacon was rejected', async () => {
+  it('keeps the original version and surfaces a conflict when the beacon was rejected', async () => {
     vi.useFakeTimers()
     const ack = deferred()
     const beaconPayload = payload('Beacon', 'phone', '2026-08-09T12:34:56.000Z')
@@ -271,7 +271,7 @@ describe('beacon acknowledgement', () => {
     })
     schedule(controller, 'page-a', beaconPayload)
     controller.flushAll()
-    expect(knownTimestamps['page-a']).toBe('2026-08-09T12:34:56.000Z')
+    expect(knownTimestamps['page-a']).toBe('server-old-a')
 
     ack.resolve('rejected')
     await controller.settleBeacon('page-a')
@@ -309,7 +309,7 @@ describe('beacon acknowledgement', () => {
 describe('flushAll keepalive beacon', () => {
   it('sends the pending save through the beacon instead of the normal path', async () => {
     vi.useFakeTimers()
-    const persistPageBeacon = vi.fn(() => true)
+    const persistPageBeacon = vi.fn(async () => 'delivered')
     const { controller, persistPage, knownTimestamps, onStatusChange, onSaved } =
       makeController({ persistPageBeacon })
     const nextPayload = payload('Beacon', 'body', '2026-08-09T12:34:56.000Z')
@@ -322,15 +322,13 @@ describe('flushAll keepalive beacon', () => {
     expect(persistPage).not.toHaveBeenCalled()
     expect(onSaved).toHaveBeenCalledTimes(1)
     expect(onStatusChange).toHaveBeenLastCalledWith('page-a', 'Saved')
-    // Advanced optimistically so a tab that comes back does not conflict with
-    // its own beacon.
     expect(knownTimestamps['page-a']).toBe('2026-08-09T12:34:56.000Z')
   })
 
   it('leaves the localStorage draft in place as the backstop', async () => {
     vi.useFakeTimers()
     const { controller, writeDraft, clearDraft } = makeController({
-      persistPageBeacon: vi.fn(() => true),
+      persistPageBeacon: vi.fn(() => new Promise(() => {})),
     })
     schedule(controller, 'page-a', payload('Beacon', 'body'))
 
@@ -378,4 +376,46 @@ describe('flushAll keepalive beacon', () => {
     resolvePersist({ data: { updated_at: 'next' }, error: null })
     await vi.runAllTimersAsync()
   })
+})
+
+it('keeps the draft when the conflict read fails offline', async () => {
+  vi.useFakeTimers()
+  const { controller, clearDraft, onSaved, onError } = makeController({
+    persistPage: async () => ({ data: null, error: null }),
+  })
+  schedule(controller, 'page-a', payload('Demo', 'Offline edit'))
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(onError).toHaveBeenCalled()
+  expect(onSaved).not.toHaveBeenCalled()
+  expect(clearDraft).not.toHaveBeenCalled()
+  expect(controller.hasPendingForPage('page-a')).toBe(true)
+})
+
+it('pauses the latest edit when a remote write races with more typing', async () => {
+  vi.useFakeTimers()
+  const persistPage = vi.fn(async () => ({ data: null, error: null }))
+  const { controller, onConflict, knownTimestamps } = makeController({
+    persistPage,
+    fetchServerPage: async () => {
+      schedule(controller, 'page-a', payload('Latest', 'two'))
+      return payload('Remote', 'other')
+    },
+  })
+  schedule(controller, 'page-a', payload('First', 'one'))
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(onConflict).toHaveBeenCalledWith(expect.objectContaining({ draftTitle: 'Latest' }))
+  expect(persistPage).toHaveBeenCalledTimes(1)
+  expect(knownTimestamps['page-a']).toBe('server-old-a')
+  controller.discardConflict('page-a')
+  expect(controller.hasLocalChanges('page-a')).toBe(false)
+})
+
+it('keeps the draft base pinned even if another fetch advances the cache', async () => {
+  vi.useFakeTimers()
+  const { controller, knownTimestamps, persistPage } = makeController()
+  const edit = payload('Demo', 'Offline edit')
+  schedule(controller, 'page-a', edit)
+  knownTimestamps['page-a'] = 'unrelated-newer-version'
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(persistPage).toHaveBeenCalledWith('page-a', edit, 'server-old-a')
 })

@@ -84,7 +84,12 @@ export function createSaveQueueController({
     onDraftCleared(pageId)
   }
 
-  async function flush(pageId) {
+  function flush(pageId) {
+    return save(pageId, false)
+  }
+
+  // Background saves share the same confirmation, retry and conflict handling.
+  async function save(pageId, background) {
     if (!pageId || inFlight[pageId]) return
     const queued = queuedPayloads[pageId]
     if (!queued) {
@@ -93,34 +98,65 @@ export function createSaveQueueController({
     }
 
     clearScheduled(saveTimers, pageId)
+    if (draftWriteTimers[pageId]) {
+      clearScheduled(draftWriteTimers, pageId)
+      draftStorage.write(pageId, queued.draft)
+    }
     queuedPayloads[pageId] = null
     inFlight[pageId] = true
     notifyPending()
 
     const { payload, payloadKey } = queued
-    const knownTs = getKnownUpdatedAt(pageId)
-    const { data, error } = await persistPage(pageId, payload, knownTs)
-    inFlight[pageId] = false
+    const knownTs = queued.draft.baseUpdatedAt
+    // Keep this page locked through the conflict read. A failed read is
+    // never evidence that the server accepted our write.
+    let outcome
+    let serverRow
+    try {
+      const dispatched = background && persistPageBeacon?.(pageId, payload, knownTs)
+      // A dispatch alone cannot confirm a save. Keep the draft until the
+      // response arrives, even if the browser is closed in the meantime.
+      const delivered = dispatched && (await dispatched) === 'delivered'
+      if (delivered) {
+        outcome = { kind: 'ok', nextKnownTs: payload.updated_at }
+      } else {
+        const { data, error } = await persistPage(pageId, payload, knownTs)
+        outcome = classifySaveResult({ data, error, knownTs })
+      }
+      if (outcome.kind === 'conflict') {
+        serverRow = await fetchServerPage(pageId)
+        if (!serverRow?.updated_at) throw new Error('Could not verify the server version')
+      }
+    } catch (error) {
+      outcome = { kind: 'error', error }
+    } finally {
+      inFlight[pageId] = false
+    }
 
-    const outcome = classifySaveResult({ data, error, knownTs })
     if (outcome.kind === 'conflict') {
-      const serverRow = await fetchServerPage(pageId)
-      const conflict = serverRow
-        ? detectSaveConflict(pageId, serverRow, {
-            ts: Date.parse(payload.updated_at) || Date.now(),
-            content: payload.content,
-            title: payload.title,
-          })
-        : null
+      const latest = queuedPayloads[pageId] ?? queued
+      const conflict = detectSaveConflict(pageId, serverRow, latest.draft)
       if (conflict) {
         clearScheduled(retryTimers, pageId)
-        if (serverRow.updated_at) setKnownUpdatedAt(pageId, serverRow.updated_at)
+        clearScheduled(saveTimers, pageId)
+        clearScheduled(draftWriteTimers, pageId)
+        draftStorage.write(pageId, latest.draft)
+        queuedPayloads[pageId] = null
         onStatusChange(pageId, 'Conflict')
         onConflict(conflict)
         notifyPending()
         return
       }
-      if (serverRow?.updated_at) setKnownUpdatedAt(pageId, serverRow.updated_at)
+      // The latest edit is already saved, possibly by a previous attempt.
+      clearScheduled(saveTimers, pageId)
+      queuedPayloads[pageId] = null
+      setKnownUpdatedAt(pageId, serverRow.updated_at)
+      clearScheduled(retryTimers, pageId)
+      onSaved({ pageId, payload: serverRow, outcome: { kind: 'ok', nextKnownTs: serverRow.updated_at } })
+      onStatusChange(pageId, 'Saved')
+      maybeClearDraft(pageId, latest.payloadKey)
+      notifyPending()
+      return
     } else if (outcome.kind === 'error') {
       queuedPayloads[pageId] ||= queued
       if (!retryTimers[pageId]) {
@@ -136,11 +172,16 @@ export function createSaveQueueController({
       return
     } else if (outcome.nextKnownTs) {
       setKnownUpdatedAt(pageId, outcome.nextKnownTs)
+      const next = queuedPayloads[pageId]
+      if (next) {
+        next.draft.baseUpdatedAt = outcome.nextKnownTs
+        draftStorage.write(pageId, next.draft)
+      }
     }
 
     clearScheduled(retryTimers, pageId)
     onSaved({ pageId, payload, outcome })
-    onStatusChange(pageId, 'Saved')
+    if (!queuedPayloads[pageId]) onStatusChange(pageId, 'Saved')
     maybeClearDraft(pageId, payloadKey)
 
     if (queuedPayloads[pageId]) setTimeout(() => void flush(pageId), 0)
@@ -148,12 +189,14 @@ export function createSaveQueueController({
   }
 
   const schedule = ({ pageId, payload, payloadKey }) => {
-    scheduleDraftWrite(
-      pageId,
-      { title: payload.title, content: payload.content, ts: Date.now() },
-      payloadKey,
-    )
-    queuedPayloads[pageId] = { payload, payloadKey }
+    const draft = {
+      title: payload.title,
+      content: payload.content,
+      ts: Date.parse(payload.updated_at) || Date.now(),
+      baseUpdatedAt: queuedPayloads[pageId]?.draft.baseUpdatedAt ?? getKnownUpdatedAt(pageId),
+    }
+    scheduleDraftWrite(pageId, draft, payloadKey)
+    queuedPayloads[pageId] = { payload, payloadKey, draft }
     clearScheduled(saveTimers, pageId)
     clearScheduled(retryTimers, pageId)
     onStatusChange(pageId, 'Saving...')
@@ -166,106 +209,21 @@ export function createSaveQueueController({
     notifyPending()
   }
 
-  /**
-   * Hand a pending save to the keepalive transport so it survives the tab dying.
-   * Used only by flushAll(); normal debounced saves keep the awaited path.
-   *
-   * The dispatch is fire-and-forget, so treat it as a presumed success: advance
-   * the known timestamp the way a real save would, or a tab that comes back from
-   * `visibilitychange` would re-save against a stale updated_at and trip the
-   * conflict path against its own write. If the request really did die, the
-   * localStorage draft flushAll() just wrote is the backstop — and on next load
-   * detectConflict() silently drops a draft whose content already matches the
-   * server, so a beacon that succeeded costs nothing.
-   *
-   * When the tab survives (the usual case for a phone app that was only swiped
-   * away), the beacon's answer arrives later and handleBeaconAck() settles it.
-   *
-   * Returns false when the save was not dispatched and the caller should fall
-   * back to flush().
-   */
-  const sendBeacon = (pageId) => {
-    if (!persistPageBeacon || inFlight[pageId]) return false
-    const queued = queuedPayloads[pageId]
-    if (!queued) return false
-
-    const { payload } = queued
-    const knownTs = getKnownUpdatedAt(pageId)
-    const dispatched = persistPageBeacon(pageId, payload, knownTs)
-    if (!dispatched) return false
-
-    queuedPayloads[pageId] = null
-    clearScheduled(retryTimers, pageId)
-    if (payload.updated_at) setKnownUpdatedAt(pageId, payload.updated_at)
-    onSaved({ pageId, payload, outcome: { kind: 'saved', nextKnownTs: payload.updated_at } })
-    onStatusChange(pageId, 'Saved')
-    // Deliberately not maybeClearDraft() yet: the draft is what makes an
-    // undelivered beacon recoverable. handleBeaconAck clears it once we know.
-    if (typeof dispatched?.then === 'function') {
-      const ack = dispatched
-        .then((result) => handleBeaconAck(pageId, queued, knownTs, result))
-        .catch(() => handleBeaconAck(pageId, queued, knownTs, 'failed'))
-        .finally(() => {
-          if (beaconAcks[pageId] === ack) delete beaconAcks[pageId]
-        })
-      beaconAcks[pageId] = ack
-    }
-    return true
-  }
-
-  /**
-   * Settle a beacon save once its response comes back.
-   *
-   *   delivered -> the server has it; drop the backstop draft so this device
-   *                counts as clean and can take in edits from other devices.
-   *   rejected  -> another device wrote first (version check matched nothing).
-   *   failed    -> the request never landed.
-   *
-   * For the last two, undo the optimistic version bump and put the payload back
-   * in the queue: a rejected save then surfaces as a conflict, a failed one
-   * retries like any other failed save.
-   */
-  const handleBeaconAck = (pageId, queued, previousTs, result) => {
-    const { payload, payloadKey } = queued
-    if (result === 'delivered') {
-      maybeClearDraft(pageId, payloadKey)
-      return
-    }
-    if (result !== 'rejected' && result !== 'failed') return
-    // Only rewind if nothing has saved since; a newer save already moved on.
-    if (getKnownUpdatedAt(pageId) === payload.updated_at) {
-      setKnownUpdatedAt(pageId, previousTs)
-    }
-    if (!queuedPayloads[pageId] && !inFlight[pageId]) {
-      queuedPayloads[pageId] = queued
-    }
-    void flush(pageId)
-  }
-
-  /**
-   * Resolve once any outstanding beacon for this page has been settled (or
-   * immediately when there is none). The resume path waits on this so it knows
-   * whether this device still has unsaved work before pulling in remote edits.
-   */
   const settleBeacon = (pageId) => beaconAcks[pageId] ?? Promise.resolve()
 
   const flushAll = () => {
-    for (const [pageId, timer] of Object.entries(draftWriteTimers)) {
-      if (!timer) continue
-      clearScheduled(draftWriteTimers, pageId)
-      const pending = queuedPayloads[pageId]
-      if (pending) {
-        draftStorage.write(pageId, {
-          title: pending.payload.title,
-          content: pending.payload.content,
-          ts: Date.now(),
-        })
+    for (const [pageId, queued] of Object.entries(queuedPayloads)) {
+      if (!queued) continue
+      if (inFlight[pageId]) {
+        clearScheduled(draftWriteTimers, pageId)
+        draftStorage.write(pageId, queued.draft)
+        continue
       }
-    }
-    for (const [pageId, timer] of Object.entries(saveTimers)) {
-      if (!timer) continue
-      clearScheduled(saveTimers, pageId)
-      if (!sendBeacon(pageId)) void flush(pageId)
+      if (!saveTimers[pageId]) continue
+      const ack = save(pageId, true).finally(() => {
+        if (beaconAcks[pageId] === ack) delete beaconAcks[pageId]
+      })
+      beaconAcks[pageId] = ack
     }
     notifyPending()
   }
@@ -287,6 +245,9 @@ export function createSaveQueueController({
   }
 
   const discardConflict = (pageId) => {
+    delete latestDraftKeys[pageId]
+    clearScheduled(draftWriteTimers, pageId)
+    clearScheduled(saveTimers, pageId)
     queuedPayloads[pageId] = null
     clearScheduled(retryTimers, pageId)
   }

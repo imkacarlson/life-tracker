@@ -244,6 +244,7 @@ export function useSaveQueue({
   const resolveConflictWithServer = useCallback(() => {
     if (!draftConflict) return
     clearPageDraft(draftConflict.pageId)
+    delete pendingTitlesRef.current[draftConflict.pageId]
     // Save-time conflicts still have the pre-remote-write cache snapshot.
     if (draftConflict.serverContent !== undefined) {
       setPageContent(
@@ -283,9 +284,11 @@ export function useSaveQueue({
   const resolveConflictWithDraft = useCallback(() => {
     if (!draftConflict) return
     const { pageId, draftContent, draftTitle } = draftConflict
+    setKnownUpdatedAt(pageId, draftConflict.serverUpdatedAt)
+    setActiveDraft({ pageId, content: draftContent, title: draftTitle })
     setDraftConflict(null)
     scheduleSave(draftContent, draftTitle, pageId)
-  }, [draftConflict, scheduleSave, setDraftConflict])
+  }, [draftConflict, scheduleSave, setActiveDraft, setDraftConflict, setKnownUpdatedAt])
 
   return {
     saveStatus,

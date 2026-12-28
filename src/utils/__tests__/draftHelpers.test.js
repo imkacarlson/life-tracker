@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { detectConflict, detectSaveConflict, draftMatchesServerContent } from '../draftHelpers'
+import { classifyDraft, detectConflict, detectSaveConflict, draftMatchesServerContent } from '../draftHelpers'
 
 describe('draftMatchesServerContent', () => {
   const content = { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -38,17 +38,17 @@ describe('detectConflict', () => {
     expect(result.draftContent).toBe(d.content)
   })
 
-  it('returns null when draft is newer than server', () => {
+  it('protects a legacy draft even when its clock is ahead', () => {
     const server = serverRow('2026-03-25T11:00:00.000Z')
     const d = draft(new Date('2026-03-25T12:00:00.000Z').getTime())
-    expect(detectConflict('page-1', server, d)).toBeNull()
+    expect(detectConflict('page-1', server, d)).not.toBeNull()
   })
 
-  it('returns null when timestamps are equal', () => {
+  it('protects different edits even with identical timestamps', () => {
     const ts = new Date('2026-03-25T12:00:00.000Z').getTime()
     const server = serverRow('2026-03-25T12:00:00.000Z')
     const d = draft(ts)
-    expect(detectConflict('page-1', server, d)).toBeNull()
+    expect(detectConflict('page-1', server, d)).not.toBeNull()
   })
 
   it('returns null when pageId is null', () => {
@@ -106,13 +106,11 @@ describe('detectConflict', () => {
     expect(detectConflict('page-1', server, d)).toBeNull()
   })
 
-  it('returns null when content is identical but titles differ', () => {
-    // Title mismatch alone is not a conflict worth blocking the user for;
-    // the content equality check takes precedence.
+  it('preserves title-only edits', () => {
     const sharedContent = { type: 'doc', content: [{ type: 'paragraph' }] }
     const server = { updated_at: '2026-03-25T12:00:00.000Z', content: sharedContent, title: 'Server' }
     const d = { ts: new Date('2026-03-25T11:00:00.000Z').getTime(), content: sharedContent, title: 'Draft' }
-    expect(detectConflict('page-1', server, d)).toBeNull()
+    expect(detectConflict('page-1', server, d)).not.toBeNull()
   })
 
   it('returns conflict when content differs and server is newer', () => {
@@ -174,5 +172,23 @@ describe('detectSaveConflict', () => {
   it('returns null without a server row or local content', () => {
     expect(detectSaveConflict('page-1', null, { content: doc('x') })).toBeNull()
     expect(detectSaveConflict('page-1', { content: doc('x') }, { title: 'T' })).toBeNull()
+  })
+})
+
+describe('offline recovery', () => {
+  const server = { title: 'Demo', updated_at: '2030-01-01T00:00:00.000001Z',
+    content: { type: 'doc', content: [{ type: 'paragraph' }] } }
+  const draft = { title: 'Demo', ts: 1, baseUpdatedAt: server.updated_at,
+    content: { type: 'doc', content: [] } }
+
+  it('retries only against the original revision, including microseconds', () => {
+    expect(classifyDraft('p', server, draft).kind).toBe('retry')
+    const changed = { ...server, updated_at: '2030-01-01T00:00:00.000002Z' }
+    expect(classifyDraft('p', changed, draft).kind).toBe('conflict')
+  })
+
+  it('recognizes a confirmed save despite JSONB key ordering', () => {
+    const content = { content: server.content.content, type: 'doc' }
+    expect(classifyDraft('p', server, { ...draft, content }).kind).toBe('saved')
   })
 })
