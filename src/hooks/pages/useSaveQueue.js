@@ -98,6 +98,7 @@ export function useSaveQueue({
   activePageRef,
   titleDraftRef,
   pageContentCacheRef,
+  remoteContentApplierRef,
   setPages,
   setPageContent,
   updateCachedPage,
@@ -126,7 +127,7 @@ export function useSaveQueue({
 
       // Write through so the editor sees its own save without another fetch.
       if (payload.content !== undefined) {
-        setPageContent(pageId, payload.content, outcome.nextKnownTs)
+        setPageContent(pageId, payload.content, outcome.nextKnownTs, payload.title)
       }
       if (typeof payload.title === 'string') {
         const sectionId = pagesRef.current.find((item) => item.id === pageId)?.section_id
@@ -150,6 +151,20 @@ export function useSaveQueue({
         persistPage,
         persistPageBeacon,
         fetchServerPage,
+        getBasePage: (id, version) => {
+          const entry = pageContentCacheRef.current[id]
+          return entry?.updatedAt === version ? entry : undefined
+        },
+        applyMergedContent: (id, content) => remoteContentApplierRef.current?.(id, content) ?? false,
+        onMerged: (id, merged, server) => {
+          setPageContent(id, server.content, server.updated_at, server.title)
+          setPages(previous => previous.map(page => page.id === id ? { ...page, ...server } : page))
+          if (id === activePageRef.current?.id) {
+            titleDraftRef.current = merged.title
+            setActiveDraft({ ...merged, pageId: id })
+          }
+          if (merged.title === server.title) delete pendingTitlesRef.current[id]
+        },
         getKnownUpdatedAt,
         setKnownUpdatedAt,
         onPendingChange: setHasPendingSaves,
@@ -171,6 +186,12 @@ export function useSaveQueue({
       }),
     [
       activePageRef,
+      pageContentCacheRef,
+      remoteContentApplierRef,
+      setActiveDraft,
+      setPageContent,
+      setPages,
+      titleDraftRef,
       getKnownUpdatedAt,
       handleSaved,
       setDraftConflict,
@@ -251,6 +272,7 @@ export function useSaveQueue({
         draftConflict.pageId,
         draftConflict.serverContent,
         draftConflict.serverUpdatedAt,
+        draftConflict.serverTitle,
       )
     }
     if (typeof draftConflict.serverTitle === 'string') {

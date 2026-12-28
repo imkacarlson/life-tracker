@@ -29,7 +29,11 @@ export const writePageDraft = (pageId, draft) => {
     if (typeof window === 'undefined' || !window.localStorage) return
     window.localStorage.setItem(`${DRAFT_PREFIX}${pageId}`, JSON.stringify(draft))
   } catch {
-    // Ignore quota / private mode / disabled storage.
+    // If storage is tight, keep the user's edit even if we lose automatic merging.
+    if (!draft.base) return
+    const compact = { ...draft }
+    delete compact.base
+    writePageDraft(pageId, compact)
   }
 }
 

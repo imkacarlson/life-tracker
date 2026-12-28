@@ -61,6 +61,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     setKnownUpdatedAt,
     hasSeenVersion,
   } = usePageContentCache(userId)
+  const remoteContentApplierRef = useRef(null)
   const pageContentCacheRef = useRef(pageContentCache)
 
   useEffect(() => {
@@ -86,6 +87,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     pagesRef,
     activePageRef,
     titleDraftRef,
+    remoteContentApplierRef,
     pageContentCacheRef,
     setPages,
     setPageContent,
@@ -110,7 +112,6 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
   // App.jsx registers a function that puts another device's content into the
   // open editor (see useApplyRemoteContent). Updating the cache alone would
   // leave the old text on screen for the next keystroke to save back.
-  const remoteContentApplierRef = useRef(null)
   const registerRemoteContentApplier = useCallback((fn) => {
     remoteContentApplierRef.current = typeof fn === 'function' ? fn : null
   }, [])
@@ -142,7 +143,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
         const applier = remoteContentApplierRef.current
         const applied = applier ? await applier(pageId, row.content) : true
         if (!applied || hasLocalChanges(pageId)) return
-        setPageContent(pageId, row.content, incomingTs)
+        setPageContent(pageId, row.content, incomingTs, row.title)
       } else return
       if (typeof row.title === 'string') {
         setPages((prev) =>
@@ -233,7 +234,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     return {
       ...activePageServer,
       title: typeof activeDraft.title === 'string' ? activeDraft.title : activePageServer.title,
-      content: contentLoaded ? (activeDraft.content ?? serverContent) : undefined,
+      content: contentLoaded && !activeDraft.waiting ? (activeDraft.content ?? serverContent) : undefined,
     }
   }, [activeDraft, activePageServer, draftConflict, activePageId, pageContentCache])
 
@@ -280,10 +281,13 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       : null
     const result = classifyDraft(activePageId, server, draft)
     if (result.kind === 'saved') clearPageDraft(activePageId)
-    setActiveDraft(draft && result.kind !== 'saved' ? { ...draft, pageId: activePageId } : null)
+    const recovered = result.merged ?? draft
+    setActiveDraft(recovered && result.kind !== 'saved'
+      ? { ...recovered, pageId: activePageId, waiting: !server }
+      : null)
     setDraftConflict(result.conflict ?? null)
-    if (result.kind === 'retry' && getKnownUpdatedAt(activePageId) === draft.baseUpdatedAt) {
-      scheduleSave(draft.content, draft.title ?? server.title, activePageId)
+    if (['merge', 'retry'].includes(result.kind) && getKnownUpdatedAt(activePageId) === server.updated_at) {
+      scheduleSave(recovered.content, recovered.title ?? server.title, activePageId)
     }
   }, [activePageId, activePageServer, pageContentCache, draftInvalidation,
     getKnownUpdatedAt, hasLocalChanges, scheduleSave])

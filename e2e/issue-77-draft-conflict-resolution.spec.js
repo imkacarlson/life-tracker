@@ -131,6 +131,40 @@ test.describe('Issue #77 draft conflict resolution', () => {
     expect(saved.data?.content).toEqual(DRAFT_CONTENT)
   })
 
+  test('reconciles independent offline and remote edits on reopen', async ({ page }) => {
+    const { client, userId } = supabaseInfo
+    const doc = (first, second) => ({
+      type: 'doc',
+      content: [first, second].map((text, index) => ({
+        type: 'paragraph', attrs: { id: 'block-' + index }, content: [{ type: 'text', text }],
+      })),
+    })
+    const base = { title: 'Merge demo', content: doc('Original A', 'Original B') }
+    const target = await createPage(client, userId, sectionId, base.title, base.content)
+    const original = await client.from('pages').select('updated_at').eq('id', target.id).single()
+    if (original.error) throw original.error
+    const draft = {
+      title: base.title, content: doc('Local A', 'Original B'), base,
+      baseUpdatedAt: original.data.updated_at, ts: Date.now(),
+    }
+    const { error } = await client.from('pages').update({
+      updated_at: new Date(Date.parse(draft.baseUpdatedAt) + 1000).toISOString(),
+      content: doc('Original A', 'Remote B'),
+    }).eq('id', target.id)
+    if (error) throw error
+    await page.goto('/')
+    await page.waitForSelector('.app:not(.app-auth)')
+    const key = 'lifeTracker:draft:page:' + target.id
+    await page.evaluate(({ key, draft }) => localStorage.setItem(key, JSON.stringify(draft)), { key, draft })
+    await waitForApp(page, '/#pg=' + target.id)
+    await expect(page.locator('.ProseMirror')).toContainText('Local A')
+    await expect(page.locator('.ProseMirror')).toContainText('Remote B')
+    await expect(page.locator('.conflict-modal')).not.toBeVisible()
+    await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key), { timeout: 10000 }).toBeNull()
+    const saved = await client.from('pages').select('content').eq('id', target.id).single()
+    expect(saved.data?.content).toEqual(doc('Local A', 'Remote B'))
+  })
+
   test('Use server version replaces editor content and shows Saved status', async ({ page }) => {
     const tp = await setupConflict(page)
     test.skip(!tp, 'Could not set up conflict scenario (missing seed section)')

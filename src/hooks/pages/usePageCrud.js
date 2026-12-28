@@ -105,7 +105,7 @@ export function usePageCrud({
     // persisted reorder path as drag-and-drop.
     const desiredOrder = insertPageAfter(pages, created, activePageId)
     await reorderSectionPages(sectionId, desiredOrder)
-    setPageContent(data.id, EMPTY_DOC, data.updated_at)
+    setPageContent(data.id, EMPTY_DOC, data.updated_at, data.title)
     selectPage(activeNotebookId, sectionId, data.id)
   }
 
@@ -125,7 +125,7 @@ export function usePageCrud({
     const created = { ...toClientPage(data), sort_order: nextSortOrder }
     setPages((previous) => [...previous, created])
     upsertCachedPage(sectionId, created)
-    setPageContent(data.id, content, data.updated_at)
+    setPageContent(data.id, content, data.updated_at, data.title)
     selectPage(activeNotebookId, sectionId, data.id)
     return created
   }

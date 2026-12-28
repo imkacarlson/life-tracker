@@ -1,12 +1,4 @@
-// JSONB can reorder object fields. Array order (blocks, rows and marks) matters.
-function sameJson(a, b) {
-  if (a === b) return true
-  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
-  if (Array.isArray(a) !== Array.isArray(b)) return false
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length &&
-    keys.every(key => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
-}
+import { mergePage, sameJson } from './pageMerge'
 
 export const draftMatchesServerContent = (serverRow, draft) =>
   Boolean(serverRow?.content && draft?.content) && sameJson(serverRow.content, draft.content)
@@ -21,6 +13,11 @@ export function classifyDraft(pageId, server, draft) {
   const conflict = detectSaveConflict(pageId, server, local)
   if (!conflict) return { kind: 'saved' }
   if (draft.baseUpdatedAt === server.updated_at) return { kind: 'retry' }
+  const merged = draft.baseUpdatedAt && mergePage(draft.base, local, server)
+  if (merged) {
+    if (!detectSaveConflict(pageId, server, merged)) return { kind: 'saved' }
+    return { kind: 'merge', merged }
+  }
   return { kind: 'conflict', conflict }
 }
 

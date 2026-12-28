@@ -1,3 +1,4 @@
+import { mergePage } from '../../utils/pageMerge'
 import { detectSaveConflict } from '../../utils/draftHelpers'
 import { clearPageDraft, writePageDraft } from '../../utils/localDrafts'
 import { classifySaveResult } from '../../utils/saveConflict'
@@ -20,6 +21,9 @@ export function createSaveQueueController({
   persistPageBeacon = null,
   fetchServerPage,
   getKnownUpdatedAt,
+  getBasePage = () => undefined,
+  applyMergedContent,
+  onMerged,
   setKnownUpdatedAt,
   onPendingChange,
   onStatusChange,
@@ -84,6 +88,39 @@ export function createSaveQueueController({
     onDraftCleared(pageId)
   }
 
+  async function prepareMerge(pageId, candidate, server) {
+    // The editor checks that nobody typed during image hydration. The caller
+    // also checks the queue, since title changes don't touch the editor.
+    try {
+      const merged = mergePage(candidate.draft.base, candidate.draft, server)
+      if (merged && await applyMergedContent(pageId, merged.content)) return merged
+    } catch {
+      // Fall back to manual resolution if the editor cannot display this page.
+    }
+    return null
+  }
+
+  function adoptMerge(pageId, candidate, merged, server) {
+    clearScheduled(saveTimers, pageId)
+    clearScheduled(retryTimers, pageId)
+    clearScheduled(draftWriteTimers, pageId)
+    queuedPayloads[pageId] = null
+    setKnownUpdatedAt(pageId, server.updated_at)
+    onMerged(pageId, merged, server)
+    if (!detectSaveConflict(pageId, server, merged)) {
+      maybeClearDraft(pageId, candidate.payloadKey)
+      onStatusChange(pageId, 'Saved')
+      notifyPending()
+      return
+    }
+
+    // One conditional retry. Another remote writer can still win this race.
+    const payload = { ...merged, updated_at: new Date().toISOString() }
+    schedule({ pageId, payload, payloadKey: JSON.stringify(merged), base: server })
+    queuedPayloads[pageId].mergedOnce = true
+    return flush(pageId)
+  }
+
   function flush(pageId) {
     return save(pageId, false)
   }
@@ -134,6 +171,16 @@ export function createSaveQueueController({
     }
 
     if (outcome.kind === 'conflict') {
+      const candidate = queuedPayloads[pageId] ?? queued
+      if (applyMergedContent && candidate.draft.base && !candidate.mergedOnce &&
+          detectSaveConflict(pageId, serverRow, candidate.draft)) {
+        inFlight[pageId] = true
+        const merged = await prepareMerge(pageId, candidate, serverRow)
+        inFlight[pageId] = false
+        if (merged && (queuedPayloads[pageId] ?? queued) === candidate) {
+          return adoptMerge(pageId, candidate, merged, serverRow)
+        }
+      }
       const latest = queuedPayloads[pageId] ?? queued
       const conflict = detectSaveConflict(pageId, serverRow, latest.draft)
       if (conflict) {
@@ -175,6 +222,7 @@ export function createSaveQueueController({
       const next = queuedPayloads[pageId]
       if (next) {
         next.draft.baseUpdatedAt = outcome.nextKnownTs
+        next.draft.base = { title: payload.title, content: payload.content }
         draftStorage.write(pageId, next.draft)
       }
     }
@@ -188,12 +236,16 @@ export function createSaveQueueController({
     notifyPending()
   }
 
-  const schedule = ({ pageId, payload, payloadKey }) => {
+  const schedule = ({ pageId, payload, payloadKey, base }) => {
+    const previous = queuedPayloads[pageId]?.draft
+    const baseUpdatedAt = previous?.baseUpdatedAt ?? getKnownUpdatedAt(pageId)
+    const snapshot = base ?? previous?.base ?? getBasePage(pageId, baseUpdatedAt)
     const draft = {
       title: payload.title,
       content: payload.content,
       ts: Date.parse(payload.updated_at) || Date.now(),
-      baseUpdatedAt: queuedPayloads[pageId]?.draft.baseUpdatedAt ?? getKnownUpdatedAt(pageId),
+      baseUpdatedAt,
+      base: snapshot && { title: snapshot.title, content: snapshot.content },
     }
     scheduleDraftWrite(pageId, draft, payloadKey)
     queuedPayloads[pageId] = { payload, payloadKey, draft }

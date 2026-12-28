@@ -157,7 +157,7 @@ export function usePageContentCache(userId) {
   )
 
   const setPageContent = useCallback(
-    (pageId, content, updatedAt) => {
+    (pageId, content, updatedAt, title) => {
       if (!pageId) return
       if (updatedAt) {
         rememberVersion(pageId, updatedAt)
@@ -170,6 +170,7 @@ export function usePageContentCache(userId) {
             status: PAGE_CONTENT_STATUS.LOADED,
             content: content ?? null,
             updatedAt,
+            title,
             error: null,
             loadedAt: Date.now(),
           },

@@ -25,6 +25,9 @@ const makeController = (overrides = {}) => {
   const draftStorage = { write: vi.fn(), clear: vi.fn() }
   const controller = createSaveQueueController({
     persistPage,
+    getBasePage: overrides.getBasePage,
+    applyMergedContent: overrides.applyMergedContent,
+    onMerged: overrides.onMerged,
     persistPageBeacon: overrides.persistPageBeacon,
     fetchServerPage: overrides.fetchServerPage ?? vi.fn(async () => null),
     getKnownUpdatedAt: (pageId) => knownTimestamps[pageId] ?? null,
@@ -418,4 +421,65 @@ it('keeps the draft base pinned even if another fetch advances the cache', async
   knownTimestamps['page-a'] = 'unrelated-newer-version'
   await vi.advanceTimersByTimeAsync(2000)
   expect(persistPage).toHaveBeenCalledWith('page-a', edit, 'server-old-a')
+})
+
+describe('live merge after a rejected save', () => {
+  const page = (first, second) => ({
+    title: 'Demo',
+    content: {
+      type: 'doc',
+      content: [first, second].map((text, i) => ({
+        type: 'paragraph', attrs: { id: String(i) }, content: [{ type: 'text', text }],
+      })),
+    },
+  })
+  const base = page('A', 'B')
+  const server = { ...page('A', 'Remote'), updated_at: 'server-next' }
+  const setup = (apply = async () => true) => {
+    vi.useFakeTimers()
+    const persistPage = vi.fn(async () => ({ data: { updated_at: 'confirmed' } }))
+      .mockResolvedValueOnce({ data: null, error: null })
+    const applyMergedContent = vi.fn(apply)
+    const onMerged = vi.fn()
+    const queue = makeController({
+      persistPage, getBasePage: () => base, applyMergedContent, onMerged,
+      fetchServerPage: async () => server,
+    })
+    schedule(queue.controller, 'page-a', page('Local', 'B'))
+    return { ...queue, applyMergedContent, onMerged }
+  }
+
+  it('updates the editor and saves both edits against the latest revision', async () => {
+    const { controller, persistPage, applyMergedContent, onConflict, writeDraft } = setup()
+    await controller.flush('page-a')
+    const merged = page('Local', 'Remote')
+    expect(applyMergedContent).toHaveBeenCalledWith('page-a', merged.content)
+    expect(persistPage).toHaveBeenLastCalledWith('page-a', expect.objectContaining(merged), 'server-next')
+    expect(writeDraft).toHaveBeenLastCalledWith('page-a', expect.objectContaining({
+      ...merged, baseUpdatedAt: 'server-next', base: page('A', 'Remote'),
+    }))
+    expect(onConflict).not.toHaveBeenCalled()
+    expect(controller.hasLocalChanges('page-a')).toBe(false)
+  })
+
+  it('preserves newer typing if hydration was interrupted', async () => {
+    const { controller, onConflict, persistPage } = setup(async () => {
+      schedule(controller, 'page-a', page('More typing', 'B'))
+      return false
+    })
+    await controller.flush('page-a')
+    expect(onConflict).toHaveBeenCalledWith(expect.objectContaining({
+      draftContent: page('More typing', 'B').content,
+    }))
+    expect(persistPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops if another writer wins the retry', async () => {
+    const { controller, persistPage, onConflict, clearDraft } = setup()
+    persistPage.mockResolvedValueOnce({ data: null, error: null })
+    await controller.flush('page-a')
+    expect(persistPage).toHaveBeenCalledTimes(2)
+    expect(onConflict).toHaveBeenCalledOnce()
+    expect(clearDraft).not.toHaveBeenCalled()
+  })
 })
