@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict'),{draft}=require('./draft.cjs')
+const p=require('./daily.json')
+const edit={id:p.blocks[1].content[0].content[0].content[0].id,run:0,from:'ASAP',to:'Soon',strike:true}
+const a=draft(p,[edit])
+assert.equal(p.blocks[1].content[0].content[0].content[0].content[0].text,'ASAP')
+assert.equal(a.after.blocks[1].content[0].content[0].content[0].content[0].bold,true)
+assert.equal(a.after.blocks[1].content[0].content[0].content[0].content[0].text,'Soon')
+assert.notEqual(a.proposal.revision,draft(p,[{...edit,to:'Later'}]).proposal.revision)
+assert.notEqual(a.proposal.revision,draft({...p,updated_at:'new'},[edit]).proposal.revision)
+for(const bad of [[edit,edit],[{...edit,approved:true}],[{...edit,from:'other'}],[{...edit,run:-1}]])assert.throws(()=>draft(p,bad))
+assert.throws(()=>draft({...p,next_offset:1},[edit]))
+console.log('proposal checks passed')

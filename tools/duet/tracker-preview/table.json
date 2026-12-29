@@ -1,0 +1,113 @@
+{
+  "id": "10000000-0000-4000-8000-000000000024",
+  "title": "Sample table",
+  "section_id": "10000000-0000-4000-8000-000000000025",
+  "section_title": "Examples",
+  "notebook_id": "10000000-0000-4000-8000-000000000026",
+  "notebook_title": "Demo",
+  "is_tracker_page": false,
+  "updated_at": "2030-12-31T12:00:00+00:00",
+  "blocks": [
+    {
+      "type": "heading",
+      "id": "10000000-0000-4000-8000-000000000011",
+      "level": 2,
+      "content": [
+        {
+          "type": "text",
+          "text": "Workshop"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "10000000-0000-4000-8000-000000000012",
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableHeader",
+              "colspan": 2,
+              "rowspan": 1,
+              "colwidth": [
+                230,
+                430
+              ],
+              "content": [
+                {
+                  "type": "paragraph",
+                  "id": "10000000-0000-4000-8000-000000000013",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Weekend projects",
+                      "bold": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "backgroundColor": "#fef3c7",
+              "colspan": 1,
+              "rowspan": 1,
+              "colwidth": [
+                230
+              ],
+              "content": [
+                {
+                  "type": "paragraph",
+                  "id": "10000000-0000-4000-8000-000000000014",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Bookshelf"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableCell",
+              "backgroundColor": "#ffffff",
+              "colspan": 1,
+              "rowspan": 1,
+              "colwidth": [
+                430
+              ],
+              "content": [
+                {
+                  "type": "paragraph",
+                  "id": "10000000-0000-4000-8000-000000000015",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Measure twice",
+                      "color": "#b45309"
+                    },
+                    {
+                      "type": "hardBreak",
+                      "content": []
+                    },
+                    {
+                      "type": "text",
+                      "text": "Cut three shelves."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "next_offset": null
+}

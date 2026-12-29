@@ -1,0 +1,181 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Life Tracker v2 inspect, full content, supported projection",
+  "type": "object",
+  "required": [
+    "id",
+    "updated_at",
+    "blocks",
+    "next_offset"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "title": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "is_tracker_page": {
+      "type": "boolean"
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/node"
+      }
+    },
+    "next_offset": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "notebook_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "notebook_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "section_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "section_title": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "definitions": {
+    "node": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "paragraph",
+            "heading",
+            "bulletList",
+            "orderedList",
+            "taskList",
+            "listItem",
+            "taskItem",
+            "table",
+            "tableHeader",
+            "tableRow",
+            "tableCell",
+            "blockquote",
+            "horizontalRule",
+            "codeBlock",
+            "text",
+            "hardBreak",
+            "attachment"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "text": {
+          "type": "string"
+        },
+        "level": {
+          "type": "integer"
+        },
+        "textAlign": {
+          "type": "string"
+        },
+        "colspan": {
+          "type": "integer"
+        },
+        "rowspan": {
+          "type": "integer"
+        },
+        "start": {
+          "type": "integer"
+        },
+        "colwidth": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "backgroundColor": {
+          "type": "string"
+        },
+        "highlight": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": true
+            }
+          ]
+        },
+        "color": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "content": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/node"
+          }
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "strike": {
+          "type": "boolean"
+        },
+        "underline": {
+          "type": "boolean"
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "boolean"
+        },
+        "link": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "text"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "text"
+        ]
+      }
+    }
+  }
+}

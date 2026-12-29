@@ -1,0 +1,165 @@
+{
+  "id": "10000000-0000-4000-8000-000000000021",
+  "title": "Sample daily",
+  "section_id": "10000000-0000-4000-8000-000000000022",
+  "section_title": "Examples",
+  "notebook_id": "10000000-0000-4000-8000-000000000023",
+  "notebook_title": "Demo",
+  "is_tracker_page": true,
+  "updated_at": "2030-12-31T12:00:00+00:00",
+  "blocks": [
+    {
+      "type": "heading",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "level": 2,
+      "content": [
+        {
+          "type": "text",
+          "text": "Tuesday, December 31, 2030"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "id": "10000000-0000-4000-8000-000000000002",
+      "content": [
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "backgroundColor": "#ccfbf1",
+              "colspan": 1,
+              "rowspan": 1,
+              "colwidth": [
+                680
+              ],
+              "content": [
+                {
+                  "type": "paragraph",
+                  "id": "10000000-0000-4000-8000-000000000003",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "ASAP",
+                      "bold": true
+                    }
+                  ]
+                },
+                {
+                  "type": "taskList",
+                  "id": "10000000-0000-4000-8000-000000000004",
+                  "content": [
+                    {
+                      "type": "taskItem",
+                      "checked": false,
+                      "content": [
+                        {
+                          "type": "paragraph",
+                          "id": "10000000-0000-4000-8000-000000000005",
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "Return library books  "
+                            },
+                            {
+                              "type": "text",
+                              "text": "12/31",
+                              "highlight": "#fde68a"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "bulletList",
+                          "id": "10000000-0000-4000-8000-000000000006",
+                          "content": [
+                            {
+                              "type": "listItem",
+                              "content": [
+                                {
+                                  "type": "paragraph",
+                                  "id": "10000000-0000-4000-8000-000000000007",
+                                  "content": [
+                                    {
+                                      "type": "text",
+                                      "text": "Include the atlas",
+                                      "italic": true
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "taskItem",
+                      "checked": true,
+                      "content": [
+                        {
+                          "type": "paragraph",
+                          "id": "10000000-0000-4000-8000-000000000008",
+                          "content": [
+                            {
+                              "type": "text",
+                              "text": "Check mailbox",
+                              "strike": true
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "tableRow",
+          "content": [
+            {
+              "type": "tableCell",
+              "backgroundColor": "#f1f5f9",
+              "colspan": 1,
+              "rowspan": 1,
+              "colwidth": [
+                680
+              ],
+              "content": [
+                {
+                  "type": "paragraph",
+                  "id": "10000000-0000-4000-8000-000000000009",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "FYI",
+                      "bold": true
+                    }
+                  ]
+                },
+                {
+                  "type": "paragraph",
+                  "id": "10000000-0000-4000-8000-000000000010",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Garden club meeting  "
+                    },
+                    {
+                      "type": "text",
+                      "text": "1/2/2031",
+                      "underline": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "next_offset": null
+}

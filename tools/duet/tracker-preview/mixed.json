@@ -1,0 +1,70 @@
+{
+  "id": "10000000-0000-4000-8000-000000000027",
+  "title": "Sample mixed",
+  "section_id": "10000000-0000-4000-8000-000000000028",
+  "section_title": "Examples",
+  "notebook_id": "10000000-0000-4000-8000-000000000029",
+  "notebook_title": "Demo",
+  "is_tracker_page": false,
+  "updated_at": "2030-12-31T12:00:00+00:00",
+  "blocks": [
+    {
+      "type": "paragraph",
+      "id": "10000000-0000-4000-8000-000000000017",
+      "content": [
+        {
+          "type": "text",
+          "text": "Read the guide ",
+          "bold": true
+        },
+        {
+          "type": "text",
+          "text": "[1]",
+          "link": true,
+          "reference": "10000000-0000-4000-8000-000000000016"
+        }
+      ]
+    },
+    {
+      "type": "blockquote",
+      "content": [
+        {
+          "type": "paragraph",
+          "id": "10000000-0000-4000-8000-000000000018",
+          "content": [
+            {
+              "type": "text",
+              "text": "Treat <markup> & symbols as text."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "orderedList",
+      "id": "10000000-0000-4000-8000-000000000019",
+      "start": 3,
+      "content": [
+        {
+          "type": "listItem",
+          "content": [
+            {
+              "type": "paragraph",
+              "id": "10000000-0000-4000-8000-000000000020",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Pack tools"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "attachment"
+    }
+  ],
+  "next_offset": null
+}
