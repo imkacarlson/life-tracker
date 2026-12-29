@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     include: ['src/**/*.test.{js,jsx,ts,tsx}', 'supabase/functions/**/*.test.{js,jsx,ts,tsx}'],
-    exclude: ['e2e/**', 'node_modules/**', 'docmost/**'],
+    exclude: ['node_modules/**', 'docmost/**'],
     env: {
       // Stubs to prevent Supabase client from crashing at import time.
       // Unit tests never hit the network — these just keep the module loader happy

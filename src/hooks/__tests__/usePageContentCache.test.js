@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { PAGE_CONTENT_STATUS } from '../usePageContentCache'
 
 // Unit tests for PAGE_CONTENT_STATUS constants and the cache entry shape contract.
-// The async load path (React hook + Supabase) is covered by E2E tests.
+// The async load path (React hook + Supabase) is not covered here.
 
 describe('PAGE_CONTENT_STATUS', () => {
   it('exports the expected status constants', () => {

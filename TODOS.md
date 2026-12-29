@@ -26,13 +26,6 @@ Log when a draft conflict is detected and when it is resolved (server vs draft c
 If a page-move-to-section feature is ever added, `pageHierarchyCache` entries will become stale. Add cache busting by `sectionId` or invalidate the affected entry on page update.
 *Deferred from: PLAN.md (feature/design-system-overhaul)*
 
-## Testing
-
-**Issue #88: Migrate E2E tests to self-contained seed data**
-**Priority:** P1
-E2E tests currently depend on fragile shared seed data. Migrate to self-contained per-test setup using Supabase API helpers and the `isolateSupabaseData` fixture.
-*Tracked in: GitHub issue #88*
-
 ## Recipe Inserter
 
 **URL paste / web clipper for recipes**
@@ -43,11 +36,6 @@ Detect pasted URLs in the Paste Recipe modal, fetch and extract recipe content. 
 **PDF recipe support**
 **Priority:** P3
 Accept PDF files in the Paste Recipe modal. Requires PDF-to-image conversion before sending to AI.
-*Deferred from: recipe photo attachments plan*
-
-**E2E tests for recipe photo attachments**
-**Priority:** P2
-Add Playwright E2E tests for attach/remove/thumbnail flows in the Paste Recipe modal (`e2e/paste-recipe-attachments.spec.js`).
 *Deferred from: recipe photo attachments plan*
 
 ## Mobile UX

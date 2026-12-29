@@ -21,7 +21,8 @@ supabase/.temp/
 # GitHub App credentials
 gha-creds-*.json
 
-# Playwright
+# Leftovers from the removed Playwright suite. Still ignored because old
+# checkouts can hold test credentials and sessions here.
 test-results/
 playwright-report/
 .env.test
@@ -48,7 +49,7 @@ recovery/
 .playwright-mcp/
 
 # Spell-check dictionary — generated from the dictionary-en devDependency by
-# scripts/copy-dictionary.mjs (run via predev/prebuild/pretest:e2e). Not
+# scripts/copy-dictionary.mjs (run via predev/prebuild). Not
 # committed: it's a ~540 KB derived data file (and a full English word list).
 public/dictionaries/
 

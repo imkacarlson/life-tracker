@@ -31,7 +31,7 @@ export default defineConfig([
   {
     // The main rule set defaults to browser globals for React. Add Node's
     // runtime globals for server code, scripts, tests, and tool configuration.
-    files: ['api/**/*.js', 'e2e/**/*.js', 'scripts/**/*.js', '*.config.js'],
+    files: ['api/**/*.js', 'scripts/**/*.js', '*.config.js'],
     languageOptions: {
       globals: globals.node,
     },
