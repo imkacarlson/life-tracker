@@ -37,8 +37,7 @@ export function previewCrop({ ids, context, padding, strict, caption }) {
   const width = Math.ceil(right)
   let height = bottom - top
   if (caption) {
-    // Telegram delivers a separate caption. Keep it attached to Muse's PNG
-    // without changing the tracker layout or trusting tracker text as HTML.
+    // Keep the caption attached to Muse's PNG without changing the tracker layout or trusting tracker text as HTML.
     const header = document.createElement('div')
     // The serverless font subset lacks the right-arrow glyph.
     for (const part of caption.split(/(→)/)) {

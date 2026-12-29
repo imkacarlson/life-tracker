@@ -229,8 +229,6 @@ Deno.serve(async (req) => {
   const alertDeps = {
     resendApiKey,
     recipient: EMAIL_RECIPIENT,
-    telegramToken: Deno.env.get('TELEGRAM_BOT_TOKEN') ?? undefined,
-    telegramChatId: Deno.env.get('TELEGRAM_ALLOWED_USER_ID') ?? undefined,
   }
 
   const logAlert = async (context: AlertContext) => {

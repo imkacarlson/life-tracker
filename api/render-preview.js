@@ -1,5 +1,5 @@
 // Vercel serverless function: render a tracker page (or a proposed edit) to a
-// PNG preview. Called server-to-server by the Telegram bot edge function, which
+// PNG preview. Called server-to-server by the agent-preview edge function, which
 // authenticates with a shared secret. Runs on Node 22 (see package.json engines)
 // because @sparticuz/chromium requires it.
 //

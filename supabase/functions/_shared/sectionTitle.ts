@@ -1,5 +1,4 @@
-// Shared by Telegram and agent previews. Pure so it can be tested like
-// insertContent.ts / trackerText.ts. Resolves which category/section a proposed
+// Used by agent previews. Pure so it can be unit tested. Resolves which category/section a proposed
 // addition lands in, so the preview photo's caption can name it.
 //
 // The preview screenshot is cropped to the highlighted block + ~160px of context,
@@ -15,8 +14,7 @@ type TiptapNode = {
 }
 
 // Concatenate the text of all descendant text nodes — plain, with no markdown.
-// Deliberately NOT serializeInline (trackerText.ts): that injects **/[] markers,
-// which we don't want in a caption that gets bolded separately.
+// No **/[] markers: they don't belong in a caption.
 function plainText(node: TiptapNode): string {
   if (node.type === 'text') return node.text ?? ''
   return (node.content ?? []).map(plainText).join('')

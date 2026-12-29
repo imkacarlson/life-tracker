@@ -15,13 +15,6 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/check-scores/index.ts"
 
-[functions.send-reminders]
-enabled = true
-# verify_jwt = false is deliberate: pg_cron can't send a Supabase JWT.
-# Auth is the x-cron-secret header, same as check-scores.
-verify_jwt = false
-entrypoint = "./functions/send-reminders/index.ts"
-
 [functions.auth-alerts]
 enabled = true
 # verify_jwt = false is deliberate: the auth.sessions/auth.users trigger calls
@@ -32,16 +25,9 @@ entrypoint = "./functions/auth-alerts/index.ts"
 [functions.storage-alerts]
 enabled = true
 # verify_jwt = false is deliberate: pg_cron can't send a Supabase JWT.
-# Auth is the x-cron-secret header, same as send-reminders.
+# Auth is the x-cron-secret header, same as check-scores.
 verify_jwt = false
 entrypoint = "./functions/storage-alerts/index.ts"
-
-[functions.telegram-bot]
-enabled = true
-# verify_jwt = false is deliberate: Telegram can't send a Supabase JWT.
-# Auth is the webhook secret-token header + a Telegram user-ID allowlist.
-verify_jwt = false
-entrypoint = "./functions/telegram-bot/index.ts"
 
 [functions.agent-reader]
 enabled = true

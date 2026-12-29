@@ -157,7 +157,7 @@ Functions inside React hooks that use ProseMirror `EditorState` should be extrac
 
 Logic used by more than one edge function lives in `supabase/functions/_shared/`. The leading underscore is the Supabase CLI convention for non-deployed shared code — the CLI bundles it into every importing function. Prefer this over a peer-function reach-in (`../generate-daily/foo.ts`).
 
-**House rule for every module in `_shared/`:** zero `jsr:` / `npm:` / `https://` imports and zero top-level `Deno.*`. That is what lets Vitest import them directly. Anything needing an env var takes it as a parameter (see `deepLink.ts`, which takes `appUrl`). Their `*.test.ts` files sit alongside them and are picked up by `vitest.config.js`'s glob.
+**House rule for every module in `_shared/`:** zero `jsr:` / `npm:` / `https://` imports and zero top-level `Deno.*`. That is what lets Vitest import them directly. Anything needing an env var takes it as a parameter. Their `*.test.ts` files sit alongside them and are picked up by `vitest.config.js`'s glob.
 
 ## Commands
 

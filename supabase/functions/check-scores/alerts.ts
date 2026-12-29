@@ -1,9 +1,7 @@
 // Operational alerts about the score checker itself.
 //
 // These are what turn "silently broken for three weeks" into "an email within
-// half an hour". They go out over Resend (unaffected by an ESPN block) and fall
-// back to Telegram only if Resend itself fails — a backstop, not a second
-// channel to watch.
+// half an hour". They go out over Resend, which an ESPN block doesn't affect.
 
 import type { AlertKind } from '../_shared/backoff.ts'
 import { escapeHtml, sendEmail } from './email.ts'
@@ -86,41 +84,19 @@ export function buildAlert(context: AlertContext): { subject: string; lines: str
 
 const toHtml = (lines: string[]): string => lines.map((line) => escapeHtml(line)).join('<br>')
 
-async function sendTelegram(
-  token: string,
-  chatId: string,
-  text: string,
-): Promise<{ ok: boolean; error?: string }> {
-  try {
-    const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
-    })
-    if (!resp.ok) {
-      return { ok: false, error: `Telegram ${resp.status}: ${await resp.text().catch(() => '')}` }
-    }
-    return { ok: true }
-  } catch (err) {
-    return { ok: false, error: String(err) }
-  }
-}
-
 export type AlertDeps = {
   resendApiKey: string
   recipient: string
-  telegramToken?: string
-  telegramChatId?: string
 }
 
 export type AlertOutcome = {
   ok: boolean
-  channel: 'alert-email' | 'alert-telegram'
+  channel: 'alert-email'
   subject: string
   error?: string
 }
 
-/** Send one alert, preferring email and falling back to Telegram. */
+/** Send one alert by email. A failed send is logged and reported to the caller. */
 export async function sendAlert(deps: AlertDeps, context: AlertContext): Promise<AlertOutcome> {
   const { subject, lines } = buildAlert(context)
 
@@ -131,24 +107,6 @@ export async function sendAlert(deps: AlertDeps, context: AlertContext): Promise
     toHtml(lines),
     ALERT_FROM_NAME,
   )
-  if (emailResult.ok) {
-    return { ok: true, channel: 'alert-email', subject }
-  }
-
-  console.error('Alert email failed, falling back to Telegram:', emailResult.error)
-  if (!deps.telegramToken || !deps.telegramChatId) {
-    return { ok: false, channel: 'alert-email', subject, error: emailResult.error }
-  }
-
-  const telegramResult = await sendTelegram(
-    deps.telegramToken,
-    deps.telegramChatId,
-    [subject, '', ...lines].join('\n'),
-  )
-  return {
-    ok: telegramResult.ok,
-    channel: 'alert-telegram',
-    subject,
-    error: telegramResult.error,
-  }
+  if (!emailResult.ok) console.error('Alert email failed:', emailResult.error)
+  return { ok: emailResult.ok, channel: 'alert-email', subject, error: emailResult.error }
 }
