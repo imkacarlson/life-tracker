@@ -118,6 +118,42 @@ assert(out.payload.media&&out.payload.web)
 const both=approvalText([one.proposal,draft(daily,[{op:'check',id:daily.blocks[1].content[0].content[0].content[1].content[1].content[0].id,from:true,to:false}]).proposal],[page,daily])
 assert.equal((await save(both)).payload.pages.length,2)
 
+// Box shading: close out a scratchpad day, clear a color, and boxes that need more than a name.
+const day1=daily.blocks[1],shade=(id,row,column,backgroundColor)=>({op:'setCellStyle',target:{id,row,column},patch:{backgroundColor}})
+const shades=async(operations,p=daily)=>{
+ const made=await preview({page_id:p.id,updated_at:p.updated_at,operations},[p])
+ return {made,text:approvalText(made.proposal,[p])}
+}
+const gray=await shades([shade(day1.id,0,0,'#cccccc'),shade(day1.id,1,0,'#cccccc')])
+if(show)console.log(gray.text+'\n\n========\n')
+assert(gray.text.includes('\n\n1. Shade the ASAP box under "Tuesday, December 31, 2030" gray (#1)\n\n2. Shade the FYI box under "Tuesday, December 31, 2030" gray (#2)\n\n---'))
+const wanted=structuredClone(daily.blocks)
+for(const r of wanted[1].content)r.content[0].backgroundColor='#cccccc'
+assert.deepEqual(gray.made.after.blocks,wanted)
+same(seen((await save(gray.text)).payload.pages[0]),wanted) // Nothing but the two colors changes.
+const cleared=await shades([shade(day1.id,0,0,null),shade(day1.id,1,0,'#67E8F9')])
+assert(cleared.text.includes('1. Clear the shading of the ASAP box under "Tuesday, December 31, 2030" (#1)\n\n2. Shade the FYI box under "Tuesday, December 31, 2030" #67E8F9 (#2)'))
+const after=seen((await save(cleared.text)).payload.pages[0])[1]
+assert.equal(after.content[0].content[0].backgroundColor,undefined)
+assert.equal(after.content[1].content[0].backgroundColor,'#67E8F9')
+const cellOf=(...content)=>({type:'tableCell',content}),grid=(n,...cells)=>({type:'table',id:uid(n),content:[{type:'tableRow',content:cells}]})
+const boxes={...page,blocks:[grid(30,cellOf(line(31,'No heading'))),{type:'heading',id:uid(32),level:2,content:[{type:'text',text:'Day'}]},
+ grid(33,cellOf(line(34,'ASAP')),cellOf(line(35)),cellOf(line(36,'Say "hi" box gray'))),grid(37,cellOf(line(38,'ASAP')))]}
+pages.set(page.id,stored(boxes))
+const odd=await shades([{op:'insert',at:{position:'end'},blocks:[{type:'table',local_id:'t1',rows:[[{}]]}]},{op:'setCellStyle',target:{local_id:'t1',row:0,column:0},patch:{backgroundColor:'#cccccc'}},
+ shade(uid(30),0,0,'#cccccc'),shade(uid(33),0,0,'#cccccc'),shade(uid(33),0,1,'#67e8f9'),shade(uid(33),0,2,'#cccccc'),shade(uid(37),0,0,'#112233')],boxes)
+for(const s of ['Shade row 1, column 1 of the new item gray','Shade the "No heading" box gray','Shade the ASAP box at row 1, column 1 of table 1 under "Day" gray',
+ 'Shade the box with no text under "Day" cyan','Shade the "Say \\"hi\\" box gray" box under "Day" gray','Shade the ASAP box at row 1, column 1 of table 2 under "Day" #112233'])assert(odd.text.includes('. '+s+' (#'),s)
+same(strip(seen((await save(odd.text)).payload.pages[0])),strip(odd.made.after.blocks))
+pages.set(page.id,stored(page))
+for(const bad of [{op:'setCellStyle',target:{id:day1.id,row:0},patch:{backgroundColor:'#cccccc'}},shade(day1.id,0,0,'gray'),shade(day1.id,5,0,'#cccccc'),shade(day1.id,0,0),
+ {...shade(day1.id,0,0,'#cccccc'),toRow:1},{op:'setCellStyle',target:{id:day1.id,row:0,column:0},patch:{backgroundColor:'#cccccc',header:true}}]){
+ const p=proposal({page_id:daily.id,updated_at:daily.updated_at,operations:[bad]})
+ assert.throws(()=>approvalText(p,[daily]))
+ const r=await save(JSON.stringify(p))
+ assert(!r.payload&&r.reply?.error,JSON.stringify(bad))
+}
+
 // The daily list, linked to its source lines.
 const row=(n,bucket,date)=>({cid:'c'+n,block_id:uid(n),text:'Call Bob '+date,highlights:[date],bucket,context:undefined,
  candidate:null})
@@ -141,8 +177,12 @@ for(const [name,bad] of Object.entries({
  'missing nested note':recode(first.replace(' and everything nested under it','')),
  'hidden footer line':recode(first.replace('\nCheck: ','\n#99: '+uid(12)+'\nCheck: ')),
  'misleading link page':recode(second.replace('Links go to page "Sample daily"','Links go to page "Other"')),
+ 'misleading box':recode(gray.text.replace('the ASAP box','the FYI box')),
+ 'misleading box day':recode(gray.text.replace('December 31','December 30')),
+ 'misleading box reference':recode(gray.text.replace('row 1, column 1','row 2, column 1')),
+ 'hex instead of gray':recode(gray.text.replace(' gray ',' #cccccc ')),
  'uppercase page ID':recode(first.replace(page.id,'2000000X'))})){
- assert(![first,second].includes(bad),name+' did not change anything')
+ assert(![first,second,gray.text].includes(bad),name+' did not change anything')
  const r=await save(bad)
  assert(!r.payload&&r.reply?.error,name)
 }

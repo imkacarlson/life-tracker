@@ -23,6 +23,8 @@ Page: <page id> version <updated_at>, line edits
 Check: <code>
 ```
 
+Table box colors read as Shade the ASAP box under "December 29, 2026" gray (#1), or Clear the shading of the same box. The operation is setCellStyle, limited to the background of one cell. Boxes with the same name under one heading also show their row, column and table number.
+
 The server parses the text, applies the changes, then writes the text again from the saved page. It saves only if the two are identical, so quoted lines cannot misdescribe the edit. The check code catches copying mistakes. It is not a signature. In inserted blocks, {12/30|highlight cyan} is styled text, {} marks an edge that would be invisible, and a backslash escapes braces.
 
 The server still accepts the earlier JSON proposals so older skill copies keep working. Once no copy sends JSON, that branch in edge/index.js can go.

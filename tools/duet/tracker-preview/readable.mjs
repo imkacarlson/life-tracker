@@ -34,6 +34,11 @@ const quote = s => showHidden(JSON.stringify(s))
 const colorName = c => c === '#67e8f9' ? 'cyan' : c
 const COLOR = '(cyan|#[0-9a-fA-F]{6})'
 const colorValue = name => name === 'cyan' ? '#67e8f9' : name
+// Box shading also says gray. Highlights and inserted tables keep showing #cccccc,
+// so texts written by an older copy of this file still match.
+const SHADE = '(gray|cyan|#[0-9a-fA-F]{6})'
+const shadeName = c => c === '#cccccc' ? 'gray' : colorName(c)
+const shadeValue = name => name === 'gray' ? '#cccccc' : colorValue(name)
 
 // ---------------------------------------------------------------------------
 // One standard shape per proposal, so equivalent spellings compare as equal.
@@ -147,7 +152,8 @@ const FIELDS = {
   insert: ['at', 'blocks'], image: ['at', 'png'], replace: ['quote', 'start', 'text'],
   link: ['quote', 'start', 'reference'], webLink: ['quote', 'start', 'url'],
   format: ['quote', 'start', 'patch'], setBlock: ['type', 'level', 'align'], check: ['checked'],
-  move: ['at'], copy: ['at', 'layout', 'local_id', 'source_page', 'source_version'], copyStyle: ['from']
+  move: ['at'], copy: ['at', 'layout', 'local_id', 'source_page', 'source_version'], copyStyle: ['from'],
+  setCellStyle: ['patch'] // target: {id: table ID, row, column}, zero-based. patch: {backgroundColor}, null clears.
 }
 function plainPlace(t) {
   onlyKeys(t, ['position', 'id', 'local_id', 'row', 'column'])
@@ -170,11 +176,18 @@ function plainOperation(o) {
     if (key === 'at') out.at = plainPlace(value)
     else if (key === 'blocks') out.blocks = value.map(plainBlock)
     else if (key === 'reference') out.reference = plainRun({ reference: value }).reference
-    else if (key === 'patch') out.patch = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, v || false]))
+    else if (key === 'patch' && o.op === 'setCellStyle') {
+      onlyKeys(value, ['backgroundColor'])
+      need(value.backgroundColor === null || /^#[0-9a-f]{6}$/i.test(value.backgroundColor), 'a box needs a #rrggbb color, or null to clear it')
+      out.patch = { backgroundColor: value.backgroundColor }
+    } else if (key === 'patch') out.patch = Object.fromEntries(Object.entries(value).map(([k, v]) => [k, v || false]))
     else if (key === 'layout') { if (value) out.layout = true }
     else out[key] = value
   }
   need(out.start === undefined || out.quote !== undefined, 'start needs a quote')
+  if (o.op === 'setCellStyle') {
+    need(out.patch && Number.isInteger(out.target.row) && Number.isInteger(out.target.column), 'shading needs a row, a column and a color')
+  }
   return out
 }
 
@@ -242,6 +255,30 @@ function describe(n) {
   if (n.type === 'table') return 'the table starting ' + shorten(firstText(n))
   if (LISTS[n.type]) return 'the list starting ' + shorten(firstText(n))
   return 'a block'
+}
+// The ASAP box under "December 29, 2026". Names a table cell by its first line and the
+// heading above it. Boxes that would read the same also get their position.
+function describeBox(docs, t) {
+  const { n: table } = find(docs, t.id)
+  const target = table.type === 'table' && table.content[t.row]?.content[t.column]
+  need(target, 'no such table box')
+  const holds = n => n === table || (n.content ?? []).some(holds)
+  const blocks = docs.find(d => d.some(holds)), at = blocks.findIndex(holds)
+  const isTitle = n => n.type === 'heading' && textOf(n).trim() !== ''
+  const above = blocks.slice(0, at).findLastIndex(isTitle)
+  const below = blocks.findIndex((n, i) => i > at && isTitle(n))
+  const tables = []
+  const collect = n => { if (n.type === 'table') tables.push(n); (n.content ?? []).forEach(collect) }
+  blocks.slice(above + 1, below < 0 ? undefined : below).forEach(collect)
+  const name = cell => {
+    const text = firstText(cell)
+    if (!text) return 'the box with no text'
+    return `the ${/^[A-Za-z0-9]{1,30}$/.test(text) ? text : shorten(text)} box`
+  }
+  const twins = tables.flatMap(x => x.content).flatMap(row => row.content).filter(cell => name(cell) === name(target))
+  return name(target) +
+    (twins.length > 1 ? ` at row ${t.row + 1}, column ${t.column + 1} of table ${tables.indexOf(table) + 1}` : '') +
+    (above < 0 ? '' : ' under ' + shorten(textOf(blocks[above])))
 }
 
 // ---------------------------------------------------------------------------
@@ -378,6 +415,12 @@ export function write(proposals, pages) {
           o.align !== undefined && 'align ' + (o.align ?? 'default')].filter(Boolean).join(', ')}`
         case 'check': return `${o.checked ? 'Check off' : 'Uncheck'} ${line(t)}`
         case 'move': return `Move ${line(t, '', undefined, true)} ${at(o.at)}`
+        case 'setCellStyle': {
+          const color = o.patch.backgroundColor
+          const box = t.local_id ? `row ${t.row + 1}, column ${t.column + 1} of the new item` : describeBox(page?.docs, t)
+          const key = number(`${t.local_id ? 'new ' + t.local_id : t.id} row ${t.row + 1}, column ${t.column + 1}`)
+          return color === null ? `Clear the shading of ${box} (${key})` : `Shade ${box} ${shadeName(color)} (${key})`
+        }
         case 'copyStyle': return `Copy the styling of ${line({ id: o.from })} onto ${line(t)}`
         case 'copy': {
           const version = o.source_page ? ` on ${o.source_page} version ${o.source_version}` : ''
@@ -625,6 +668,17 @@ function readChange(first, body, refs, images, edits) {
       } while (r.take(', '))
       return { op: 'format', ...w, patch }
     }
+    const shading = r.take('Shade |Clear the shading of ')
+    if (shading) {
+      // The words describe the box, the reference finds it. write() proves they agree.
+      if (!r.take('row \\d+, column \\d+ of the new item|the box with no text|the [A-Za-z0-9]+ box')) {
+        r.must('the '); r.quote(); r.must(' box')
+      }
+      r.take(' at row \\d+, column \\d+ of table \\d+')
+      if (r.take(' under ')) r.quote()
+      const backgroundColor = shading[0] === 'Shade ' ? shadeValue(r.must(' ' + SHADE)[1]) : null
+      return { op: 'setCellStyle', target: refs.cell(r.must(' \\((#\\d+)\\)')[1]), patch: { backgroundColor } }
+    }
     if (r.take('Set ')) {
       const out = { op: 'setBlock', target: spot(line()) }
       r.must(' to ')
@@ -688,6 +742,10 @@ export function read(input) {
       if (fresh) return { local_id: fresh[1], ...(fresh[2] && { start: Number(fresh[2]) }) }
       const m = define(key, /^([0-9a-f-]{36})(?: (run|start) (\d+)| on (\S+) version (\S+))?$/i)
       return { id: m[1], ...(m[2] && { [m[2]]: Number(m[3]) }), ...(m[4] && { page: m[4], version: m[5] }) }
+    },
+    cell(key) {
+      const m = define(key, /^(?:new (\w+)|([0-9a-f-]{36})) row (\d+), column (\d+)$/i)
+      return { ...(m[1] ? { local_id: m[1] } : { id: m[2] }), row: m[3] - 1, column: m[4] - 1 }
     },
     link(key) {
       const m = define(key, /^(?:page (\S+)|(\S+) on (\S+))$/)

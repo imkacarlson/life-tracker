@@ -40,7 +40,9 @@ export async function build(change,read,owner){
   for(const key of Object.keys(x))await visit(x[key],d+1)
  }
  for(const o of ops){
-  check(['insert','link','webLink','image','copy','format','replace','setBlock','check','move','copyStyle'].includes(o.op))
+  check(['insert','link','webLink','image','copy','format','replace','setBlock','check','move','copyStyle','setCellStyle'].includes(o.op))
+  // Only the background of one table cell. The engine could also resize or restyle whole ranges.
+  if(o.op==='setCellStyle')check(Object.keys(o).every(k=>['op','target','patch'].includes(k))&&Number.isInteger(o.target?.row)&&Number.isInteger(o.target.column)&&Object.keys(o.patch??{}).join()==='backgroundColor')
   if(o.source_page){
    await get(o.source_page)
    check(p.sources.find(s=>s.id===o.source_page).updated_at===o.source_version)
