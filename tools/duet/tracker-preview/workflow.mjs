@@ -3,6 +3,31 @@ import {build,projected} from './document.mjs'
 import {createHash} from 'node:crypto'
 import {convert,render} from './render.cjs'
 import assert from 'node:assert/strict'
+import {write,read,standard,mentioned} from './readable.mjs'
+import changes from './changes.cjs'
+// The exact text to send as save_changes proposals. Pass every full export the proposals
+// were built from, including pages that links or copies point to.
+export function approvalText(proposals,exports){
+ const list=[proposals].flat(),pages=new Map()
+ const {apply,hash,seedFor}=changes
+ for(const id of [...list.map(p=>p.page_id).filter(Boolean),...mentioned(list)]){
+  const found=exports.filter(x=>x.id===id)
+  assert(found.length,'missing page export')
+  pages.set(id,{title:found[0].title,section_id:found[0].section_id,docs:found.filter(x=>x.blocks).map(x=>x.blocks)})
+ }
+ for(const p of list.filter(p=>p.format==='tracker-review-2')){
+  const page=exports.find(x=>x.id===p.page_id&&hash(x)===p.before)
+  assert(page,'use the export this proposal was drafted from')
+  // Replay without the generated IDs, exactly as the server will.
+  const {root}=apply({type:'doc',content:page.blocks},standard(p).edits,false,seedFor(page.id,page.updated_at))
+  assert.equal(hash({...page,blocks:root.content}),p.after,'draft again without explicit new IDs')
+  pages.set(p.page_id,{...pages.get(p.page_id),docs:[page.blocks,root.content]})
+ }
+ const text=write(list,pages)
+ assert.deepEqual(read(text).proposals,list.map(p=>standard(p,pages.get(p.page_id))),'text does not match the proposal')
+ assert(text.length<=110000,'too large, use smaller batches')
+ return text
+}
 export function proposal(change){
  const body={format:'document-1',...change}
  return {...body,revision:createHash('sha256').update(JSON.stringify(body)).digest('hex')}

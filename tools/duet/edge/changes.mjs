@@ -21,7 +21,19 @@ function replacement(old,value,keepContext){
  return value
 }
 const kinds=['taskItem','listItem']
-function apply(input,steps,raw=false){
+// With a seed (page ID and version) new IDs are derived, not random. The approval text can
+// then leave them out, because the server works out the same IDs from the same edits.
+function idMaker(seed){
+ let n=0
+ return ()=>{
+  if(!seed)return randomUUID()
+  const h=createHash('sha256').update(seed+'|'+n++).digest('hex')
+  return h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32)
+ }
+}
+const seedFor=(id,version)=>id+'|'+version
+function apply(input,steps,raw=false,seed=null){
+ const newId=idMaker(seed)
  assert(Array.isArray(steps)&&steps.length&&steps.length<=50)
  const root=structuredClone(input),ops=structuredClone(steps),changes=[]
  const attr=n=>raw?n.attrs||{}:n
@@ -89,7 +101,7 @@ function apply(input,steps,raw=false){
     }
     if(!['tableRow','tableCell','tableHeader','taskItem','listItem'].includes(k)){
      keys.push('id')
-     if(!raw&&b.id===undefined)b.id=randomUUID()
+     if((!raw||seed)&&b.id===undefined)b.id=newId()
      assert(uuid(b.id)&&!known.has(b.id)&&b.id===b.id.toLowerCase())
      known.add(b.id);a.id=b.id
     }
@@ -187,7 +199,7 @@ function apply(input,steps,raw=false){
    parent.content.splice(parent.content.indexOf(unit),1)
   }else{
    assert(clean(o.text))
-   if(!raw&&o.new_id===undefined)o.new_id=randomUUID()
+   if((!raw||seed)&&o.new_id===undefined)o.new_id=newId()
    assert(uuid(o.new_id)&&!known.has(o.new_id));known.add(o.new_id)
    const text=[{type:'text',text:o.text+(o.date!==undefined?' ':'')}]
    if(o.date!==undefined)text.push(highlighted(o.date))
@@ -214,4 +226,4 @@ function apply(input,steps,raw=false){
  assert(hash(root)!==hash(input),'no changes')
  return {root,ops,changes,removed:[...removed]}
 }
-export {apply,hash}
+export {apply,hash,seedFor}
