@@ -4,11 +4,19 @@ import {createHash} from 'node:crypto'
 import {convert,render} from './render.cjs'
 import assert from 'node:assert/strict'
 import {write,read,standard,mentioned} from './readable.mjs'
+import {isSection} from './sections.mjs'
 import changes from './changes.cjs'
 // The exact text to send as save_changes proposals. Pass every full export the proposals
-// were built from, including pages that links or copies point to.
-export function approvalText(proposals,exports){
- const list=[proposals].flat(),pages=new Map()
+// were built from, including pages that links or copies point to. A batch that creates,
+// moves or renames sections (see sections.mjs) also needs the list_sections result.
+export function approvalText(proposals,exports,tree){
+ const all=[proposals].flat(),pages=new Map()
+ const list=[...all.filter(isSection),...all.filter(p=>!isSection(p))]
+ assert(list.filter(isSection).length<=10&&list.filter(p=>!isSection(p)).length<=4,'too many changes for one save')
+ for(const p of list.filter(p=>isSection(p)&&!p.create)){
+  const now=tree?.notebooks.flatMap(n=>n.sections).find(s=>s.id===p.section_id)
+  assert(now?.updated_at===p.updated_at,'read list_sections again')
+ }
  const {apply,hash,seedFor}=changes
  for(const id of [...list.map(p=>p.page_id).filter(Boolean),...mentioned(list)]){
   const found=exports.filter(x=>x.id===id)
@@ -23,8 +31,8 @@ export function approvalText(proposals,exports){
   assert.equal(hash({...page,blocks:root.content}),p.after,'draft again without explicit new IDs')
   pages.set(p.page_id,{...pages.get(p.page_id),docs:[page.blocks,root.content]})
  }
- const text=write(list,pages)
- assert.deepEqual(read(text).proposals,list.map(p=>standard(p,pages.get(p.page_id))),'text does not match the proposal')
+ const text=write(list,pages,tree)
+ assert.deepEqual(read(text).proposals,list.map(p=>standard(p,pages.get(p.page_id),tree)),'text does not match the proposal')
  assert(text.length<=110000,'too large, use smaller batches')
  return text
 }

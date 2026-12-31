@@ -9,6 +9,8 @@
 //
 // Keep the copies in edge/ and tracker-preview/ identical.
 import { createHash } from 'node:crypto'
+import { need, onlyKeys, showHidden, quote, Reader } from './approval-base.mjs'
+import { isSection, isLocalName, standardSection, writeSection, readSectionFooter, readSectionLine } from './sections.mjs'
 
 const TITLE = 'Life Tracker changes'
 const DIVIDER = '---'
@@ -16,20 +18,7 @@ const FOOTER = 'For the connector only, nothing to review below'
 const MARKS = ['bold', 'italic', 'underline', 'strike', 'code']
 const LISTS = { bulletList: 'Bullets', orderedList: 'Numbered list', taskList: 'Checklist' }
 
-function need(ok, message) {
-  if (!ok) throw new Error('Approval text: ' + message)
-}
-function onlyKeys(object, allowed) {
-  for (const key of Object.keys(object)) {
-    need(object[key] === undefined || allowed.includes(key), 'unsupported field ' + key)
-  }
-}
 const checkCode = text => createHash('sha256').update(text).digest('hex').slice(0, 16)
-
-// Invisible characters are spelled out so they can be seen and copied exactly.
-const showHidden = s => s.replace(/[\u007f-\u00a0\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g,
-  c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
-const quote = s => showHidden(JSON.stringify(s))
 
 const colorName = c => c === '#67e8f9' ? 'cyan' : c
 const COLOR = '(cyan|#[0-9a-fA-F]{6})'
@@ -203,17 +192,22 @@ function plainEdit(o) {
 }
 
 // Drop hashes, generated IDs and settings that match the page already.
-export function standard(p, page) {
+export function standard(p, page, tree) {
+  if (isSection(p)) return standardSection(p, tree)
   if (p.format === 'tracker-review-2') {
     return { format: p.format, page_id: p.page_id, updated_at: p.updated_at, edits: p.edits.map(plainEdit) }
   }
   need(p.format === 'document-1', 'unknown format')
-  onlyKeys(p, ['format', 'revision', 'page_id', 'updated_at', 'create', 'title', 'section_id', 'operations'])
+  onlyKeys(p, ['format', 'revision', 'page_id', 'updated_at', 'create', 'title', 'section_id', 'new_section', 'operations'])
   const out = { format: p.format }
   if (p.create) out.create = true
   else Object.assign(out, { page_id: p.page_id, updated_at: p.updated_at })
   if (p.title !== undefined && (p.create || p.title !== page?.title)) out.title = p.title
   if (p.section_id !== undefined && (p.create || p.section_id !== page?.section_id)) out.section_id = p.section_id
+  if (p.new_section !== undefined) {
+    need(isLocalName(p.new_section) && p.section_id === undefined, 'use either section_id or new_section')
+    out.new_section = p.new_section
+  }
   out.operations = (p.operations ?? []).map(plainOperation)
   return out
 }
@@ -337,8 +331,11 @@ function pngSize(b64) {
 // pages: Map of page id -> {title, section_id, docs: [blocks, ...]}. docs are searched in
 // order, so put the page as it is now first. A line added in the same batch is found in the
 // second one, the page after the changes.
-export function write(proposals, pages) {
+// tree: the list_sections result, only needed when the batch changes sections. Section
+// changes come first, so a page can be put in a section created above it.
+export function write(proposals, pages, tree) {
   need(Array.isArray(proposals) && proposals.length > 0, 'nothing to save')
+  const newSections = new Map()
   const footer = [], numbers = new Map(), images = []
   const pageOf = id => {
     need(typeof pages.get(id)?.title === 'string', 'missing page export')
@@ -348,7 +345,17 @@ export function write(proposals, pages) {
     if (!numbers.has(definition)) numbers.set(definition, numbers.size + 1)
     return '#' + numbers.get(definition)
   }
-  const sections = proposals.map(input => {
+  const parts = proposals.map((input, i) => {
+    if (isSection(input)) {
+      need(i === 0 || isSection(proposals[i - 1]), 'list section changes before pages')
+      if (input.create) {
+        need(!newSections.has(input.local_id), 'two new sections share a name')
+        newSections.set(input.local_id, input.title)
+      }
+      const { line, footer: definition } = writeSection(input, tree)
+      footer.push(definition)
+      return line
+    }
     const page = input.page_id ? pageOf(input.page_id) : undefined
     const p = standard(input, page)
     const linked = new Map()
@@ -432,17 +439,20 @@ export function write(proposals, pages) {
     const changes = []
     if (!p.create && p.title !== undefined) changes.push('Rename the page to ' + quote(p.title))
     if (!p.create && p.section_id !== undefined) changes.push(`Move the page to a different section (${number(p.section_id)})`)
+    if (p.new_section) need(newSections.has(p.new_section), 'the batch does not create section ' + p.new_section)
+    const newSection = p.new_section && 'new section ' + quote(newSections.get(p.new_section))
+    if (!p.create && newSection) changes.push('Move the page to ' + newSection)
     changes.push(...(p.edits?.map(edit) ?? p.operations.map(operation)))
     need(changes.length, 'nothing to save')
-    const kind = p.edits ? 'line edits' : 'page operations'
+    const kind = (p.edits ? 'line edits' : 'page operations') + (p.new_section ? ' in new section ' + p.new_section : '')
     footer.push(p.create ? `New page: ${kind}` : `Page: ${p.page_id} version ${p.updated_at}, ${kind}`)
     return [
-      p.create ? `New page: ${quote(p.title)} in section (${number(p.section_id)})` : 'Page: ' + quote(page.title),
+      p.create ? `New page: ${quote(p.title)} in ${newSection || `section (${number(p.section_id)})`}` : 'Page: ' + quote(page.title),
       ...changes.map((c, i) => `${i + 1}. ${c}`),
       ...[...linked].map(([title, ns]) => `Links go to page ${quote(title)}: ${[...ns].join(', ')}`)
     ].join('\n\n')
   })
-  const body = [TITLE, ...sections].join('\n\n') + '\n\n' + [DIVIDER, FOOTER, ...footer,
+  const body = [TITLE, ...parts].join('\n\n') + '\n\n' + [DIVIDER, FOOTER, ...footer,
     ...[...numbers].map(([definition, n]) => `#${n}: ${definition}`),
     ...images.map((png, i) => `Image ${i + 1}: ${png}`)].join('\n') + '\n'
   return body + 'Check: ' + checkCode(body)
@@ -451,25 +461,6 @@ export function write(proposals, pages) {
 // ---------------------------------------------------------------------------
 // Reading
 // ---------------------------------------------------------------------------
-
-// Steps through one line. take() returns the match or null, must() insists.
-class Reader {
-  constructor(text) { this.text = text; this.at = 0 }
-  take(pattern) {
-    const re = new RegExp(pattern, 'y')
-    re.lastIndex = this.at
-    const m = re.exec(this.text)
-    if (m) this.at = re.lastIndex
-    return m
-  }
-  must(pattern) {
-    const m = this.take(pattern)
-    need(m, 'cannot read "' + this.text.slice(0, 60) + '"')
-    return m
-  }
-  quote() { return JSON.parse(this.must('"(?:[^"\\\\]|\\\\.)*"')[0]) }
-  end() { this.must('$') }
-}
 
 function readRuns(r, refs) {
   const runs = []
@@ -726,9 +717,11 @@ export function read(input) {
     if ((m = /^(#\d+): (.+)$/.exec(line))) definitions.set(m[1], m[2])
     else if ((m = /^Image (\d+): (.+)$/.exec(line))) images.set(m[1], m[2])
     else {
-      m = /^(?:New page: |Page: (\S+) version (\S+), )(line edits|page operations)$/.exec(line)
-      need(m, 'unknown footer line')
-      headers.push({ page_id: m[1], updated_at: m[2], edits: m[3] === 'line edits' })
+      const section = readSectionFooter(line)
+      if (section) { headers.push({ section }); continue }
+      m = /^(?:New page: |Page: (\S+) version (\S+), )(line edits|page operations)(?: in new section (\w+))?$/.exec(line)
+      need(m && !(m[4] && m[3] === 'line edits'), 'unknown footer line')
+      headers.push({ page_id: m[1], updated_at: m[2], edits: m[3] === 'line edits', new_section: m[4] })
     }
   }
   const define = (key, pattern) => {
@@ -761,23 +754,34 @@ export function read(input) {
     block = undefined
     const rename = /^Rename the page to (".*")$/.exec(first)
     const section = /^Move the page to a different section \((#\d+)\)$/.exec(first)
-    if (!current.edits && rename) current.title = JSON.parse(rename[1])
+    const toNew = /^Move the page to new section ".*"$/.test(first)
+    if (!current.edits && toNew) need(current.new_section, 'unknown new section')
+    else if (!current.edits && rename) current.title = JSON.parse(rename[1])
     else if (!current.edits && section) current.section_id = refs.line(section[1]).id
     else (current.edits ?? current.operations).push(readChange(first, body, refs, images, !!current.edits))
   }
   for (const line of lines.slice(1, split)) {
     if (!line) continue
     const page = /^(New page|Page): (.*)$/.exec(line), item = /^\d+\. (.*)$/.exec(line)
-    if (page) {
+    if (/^(New|Move|Rename) section: /.test(line)) {
       finish()
       const h = headers[proposals.length]
-      need(h && !h.page_id === (page[1] === 'New page'), 'pages do not match')
+      need(h?.section, 'sections do not match')
+      proposals.push(readSectionLine(line, h.section))
+      current = undefined
+    } else if (page) {
+      finish()
+      const h = headers[proposals.length]
+      need(h && !h.section && !h.page_id === (page[1] === 'New page'), 'pages do not match')
       if (h.page_id) current = { format: h.edits ? 'tracker-review-2' : 'document-1', page_id: h.page_id, updated_at: h.updated_at }
       else {
         const r = new Reader(page[2])
-        const title = r.quote(), key = r.must(' in section \\((#\\d+)\\)$')[1]
-        current = { format: 'document-1', create: true, title, section_id: refs.line(key).id }
+        const title = r.quote()
+        current = { format: 'document-1', create: true, title }
+        if (h.new_section) { r.must(' in new section '); r.quote(); r.end() }
+        else current.section_id = refs.line(r.must(' in section \\((#\\d+)\\)$')[1]).id
       }
+      if (h.new_section) current.new_section = h.new_section
       current[h.edits ? 'edits' : 'operations'] = []
       proposals.push(current)
     } else if (line.startsWith('Links go to page ')) finish()

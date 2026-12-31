@@ -1,10 +1,19 @@
 import {edit} from './native-edit.mjs'
 import {check,locate,isId,validText,inspect} from './native-model.mjs'
+import {isLocalName} from './sections.mjs'
 import {prepareAssets} from './native-assets.mjs'
-export async function build(change,read,owner){
- const {page_id,updated_at,create=false,title,section_id,operations=[]}=change
+// newSections: Map of local_id -> section ID for sections created in the same batch.
+// A local preview has no IDs yet, so it leaves the map out.
+export async function build(change,read,owner,newSections=null){
+ const {page_id,updated_at,create=false,title,new_section,operations=[]}=change
+ let {section_id}=change
+ if(new_section!==undefined){
+  check(isLocalName(new_section)&&section_id===undefined)
+  section_id=newSections?newSections.get(new_section):crypto.randomUUID()
+  check(section_id)
+ }
  check(typeof create==='boolean'&&Array.isArray(operations)&&operations.length<=50)
- check(Object.keys(change).every(k=>['page_id','updated_at','create','title','section_id','operations','format'].includes(k)))
+ check(Object.keys(change).every(k=>['page_id','updated_at','create','title','section_id','new_section','operations','format'].includes(k)))
  check(create?!page_id&&!updated_at&&isId(section_id)&&title:isId(page_id)&&updated_at)
  const base=create?null:await read(page_id)
  if(!create)check(base?.updated_at===updated_at,'refresh_version',409)
