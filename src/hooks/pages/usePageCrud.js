@@ -38,7 +38,6 @@ export function usePageCrud({
   setMessage,
   setPageContent,
   seedSectionPages,
-  upsertCachedPage,
   removeCachedPage,
   markCachedDailySourcePage,
   loadPages,
@@ -107,27 +106,6 @@ export function usePageCrud({
     await reorderSectionPages(sectionId, desiredOrder)
     setPageContent(data.id, EMPTY_DOC, data.updated_at, data.title)
     selectPage(activeNotebookId, sectionId, data.id)
-  }
-
-  const createPageWithContent = async (session, sectionId, pageTitle, content) => {
-    if (!session || !sectionId) return null
-    setMessage('')
-    const nextSortOrder = getNextSortOrder(pages)
-    const { data, error } = await insertPage({
-      session, sectionId, title: pageTitle, content, sortOrder: nextSortOrder,
-    })
-
-    if (error) {
-      setMessage(error.message)
-      return null
-    }
-
-    const created = { ...toClientPage(data), sort_order: nextSortOrder }
-    setPages((previous) => [...previous, created])
-    upsertCachedPage(sectionId, created)
-    setPageContent(data.id, content, data.updated_at, data.title)
-    selectPage(activeNotebookId, sectionId, data.id)
-    return created
   }
 
   const setDailySourcePage = useCallback(
@@ -244,7 +222,6 @@ export function usePageCrud({
   return {
     dailySourceSaving,
     createPage,
-    createPageWithContent,
     reorderSectionPages,
     setDailySourcePage,
     deletePage,

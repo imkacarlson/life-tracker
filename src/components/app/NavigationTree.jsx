@@ -1,11 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { generateJSON } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
+import { useCallback, useEffect, useRef } from 'react'
 import { DndContext, DragOverlay, closestCenter } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { supabase } from '../../lib/supabase'
-import { resizeAndEncode } from '../../utils/imageResize'
-import PasteRecipeModal from '../editor/PasteRecipeModal'
 import SortableTreeRow from './SortableTreeRow'
 import { SECTION_PAGE_STATUS, getSectionPageEntry } from '../../utils/sectionPages'
 import { useLocalStorageState } from '../../hooks/useLocalStorageState'
@@ -23,10 +18,8 @@ function NavigationTree({
   userId,
   loading,
   compactBadges = false,
-  isRecipesNotebook = false,
   isMobileViewport = false,
   mobileSidebarOpen = false,
-  session,
   onSelectNotebook,
   onSelectSection,
   onSelectPage,
@@ -38,7 +31,6 @@ function NavigationTree({
   onReorderPages,
   onOpenContextMenu,
   onLoadSectionPages,
-  onCreateWithContent,
 }) {
   const {
     sensors,
@@ -71,11 +63,6 @@ function NavigationTree({
   const expandedSections = expandedSectionsRaw instanceof Set
     ? expandedSectionsRaw
     : new Set(Array.isArray(expandedSectionsRaw) ? expandedSectionsRaw : [])
-  const [pasteRecipeOpen, setPasteRecipeOpen] = useState(false)
-  const [pasteRecipeText, setPasteRecipeText] = useState('')
-  const [pasteRecipeLoading, setPasteRecipeLoading] = useState(false)
-  const [pasteRecipeFiles, setPasteRecipeFiles] = useState([])
-
   const activeNotebook = notebooks.find((notebook) => notebook.id === activeNotebookId) ?? null
   const treeClassName = ['nav-tree-container', className].filter(Boolean).join(' ')
   const navScrollRef = useRef(null)
@@ -233,71 +220,6 @@ function NavigationTree({
       longPressTimerRef.current = null
     }
   }, [])
-
-  const closePasteRecipeModal = () => {
-    setPasteRecipeOpen(false)
-    setPasteRecipeText('')
-    pasteRecipeFiles.forEach((file) => URL.revokeObjectURL(file.previewUrl))
-    setPasteRecipeFiles([])
-  }
-
-  const handlePasteRecipeSubmit = async () => {
-    if (!session || !activeSectionId || pasteRecipeLoading) return
-    const text = pasteRecipeText.trim()
-    if (!text && pasteRecipeFiles.length === 0) return
-
-    const createWithContent = onCreateWithContent
-
-    setPasteRecipeLoading(true)
-    try {
-      const provider = localStorage.getItem('ai-provider') || 'anthropic'
-      const model = localStorage.getItem('ai-model') || 'claude-sonnet-5-5'
-
-      const {
-        data: { session: currentSession },
-      } = await supabase.auth.getSession()
-      if (!currentSession) throw new Error('You must be logged in')
-
-      const images = []
-      for (const entry of pasteRecipeFiles) {
-        try {
-          const result = await resizeAndEncode(entry.file)
-          images.push({ base64: result.base64, mediaType: result.mediaType })
-        } catch (error) {
-          console.error('Image resize failed:', error)
-        }
-      }
-
-      if (images.length === 0 && pasteRecipeFiles.length > 0 && !text) {
-        throw new Error('All images failed to process. Try different photos.')
-      }
-
-      const totalSize = images.reduce((sum, image) => sum + image.base64.length, 0)
-      if (totalSize > 1_500_000) {
-        throw new Error('Total image size too large. Try fewer or smaller photos.')
-      }
-
-      const { data, error } = await supabase.functions.invoke('ai-paste-recipe', {
-        body: { provider, model, text: text || '', images },
-        headers: { Authorization: `Bearer ${currentSession.access_token}` },
-      })
-
-      if (error) throw error
-      if (data?.error) throw new Error(data.error)
-
-      const html = markdownToHtml(data.markdown)
-      const content = generateJSON(html, [StarterKit])
-      const result = await createWithContent?.(data.title || 'Untitled Recipe', content)
-      if (!result) throw new Error('Failed to save recipe page')
-
-      closePasteRecipeModal()
-    } catch (error) {
-      console.error('Paste recipe failed:', error)
-      window.alert(`Failed to create recipe: ${error.message || String(error)}`)
-    } finally {
-      setPasteRecipeLoading(false)
-    }
-  }
 
   return (
     <aside className={treeClassName}>
@@ -525,16 +447,6 @@ function NavigationTree({
               + New section
             </button>
           ) : null}
-          {isRecipesNotebook ? (
-            <button
-              type="button"
-              className="ghost tree-footer-button"
-              onClick={() => setPasteRecipeOpen(true)}
-              disabled={!activeSectionId || pasteRecipeLoading}
-            >
-              {pasteRecipeLoading ? 'Pasting…' : 'Paste Recipe'}
-            </button>
-          ) : null}
           <button
             type="button"
             className="secondary tree-footer-button tree-footer-button-primary"
@@ -545,21 +457,6 @@ function NavigationTree({
           </button>
         </div>
       </div>
-
-      <PasteRecipeModal
-        open={pasteRecipeOpen}
-        loading={pasteRecipeLoading}
-        text={pasteRecipeText}
-        onTextChange={setPasteRecipeText}
-        files={pasteRecipeFiles}
-        onFilesChange={setPasteRecipeFiles}
-        onClose={() => {
-          if (!pasteRecipeLoading) {
-            closePasteRecipeModal()
-          }
-        }}
-        onSubmit={handlePasteRecipeSubmit}
-      />
     </aside>
   )
 }
@@ -577,97 +474,6 @@ function ChevronIcon() {
       />
     </svg>
   )
-}
-
-function markdownToHtml(markdown = '') {
-  const lines = markdown.split('\n')
-  const html = []
-  let inUl = false
-  let inOl = false
-
-  const closeList = () => {
-    if (inUl) {
-      html.push('</ul>')
-      inUl = false
-    }
-    if (inOl) {
-      html.push('</ol>')
-      inOl = false
-    }
-  }
-
-  for (const line of lines) {
-    const trimmed = line.trim()
-
-    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/)
-    if (headingMatch) {
-      closeList()
-      const level = headingMatch[1].length
-      html.push(`<h${level}>${inlineMarkdown(escapeHtml(headingMatch[2]))}</h${level}>`)
-      continue
-    }
-
-    const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/)
-    if (bulletMatch) {
-      if (inOl) {
-        html.push('</ol>')
-        inOl = false
-      }
-      if (!inUl) {
-        html.push('<ul>')
-        inUl = true
-      }
-      html.push(`<li>${inlineMarkdown(escapeHtml(bulletMatch[1]))}</li>`)
-      continue
-    }
-
-    const orderedListMatch = trimmed.match(/^\d+[.)]\s+(.+)$/)
-    if (orderedListMatch) {
-      if (inUl) {
-        html.push('</ul>')
-        inUl = false
-      }
-      if (!inOl) {
-        html.push('<ol>')
-        inOl = true
-      }
-      html.push(`<li>${inlineMarkdown(escapeHtml(orderedListMatch[1]))}</li>`)
-      continue
-    }
-
-    if (!trimmed) {
-      closeList()
-      continue
-    }
-
-    closeList()
-    html.push(`<p>${inlineMarkdown(escapeHtml(trimmed))}</p>`)
-  }
-
-  closeList()
-  return html.join('\n')
-}
-
-function escapeHtml(text) {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
-function inlineMarkdown(text) {
-  return text
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.+?)\*/g, '<em>$1</em>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label, url) => {
-      const rawUrl = url.replace(/&amp;/g, '&')
-      if (/^https?:\/\//i.test(rawUrl)) {
-        const safeUrl = rawUrl.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-        return `<a href="${safeUrl}">${label}</a>`
-      }
-      return `${label} (${url})`
-    })
 }
 
 export default NavigationTree

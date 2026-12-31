@@ -26,18 +26,6 @@ Log when a draft conflict is detected and when it is resolved (server vs draft c
 If a page-move-to-section feature is ever added, `pageHierarchyCache` entries will become stale. Add cache busting by `sectionId` or invalidate the affected entry on page update.
 *Deferred from: PLAN.md (feature/design-system-overhaul)*
 
-## Recipe Inserter
-
-**URL paste / web clipper for recipes**
-**Priority:** P3
-Detect pasted URLs in the Paste Recipe modal, fetch and extract recipe content. High risk due to CORS and scraping reliability — needs separate design.
-*Deferred from: recipe photo attachments plan*
-
-**PDF recipe support**
-**Priority:** P3
-Accept PDF files in the Paste Recipe modal. Requires PDF-to-image conversion before sending to AI.
-*Deferred from: recipe photo attachments plan*
-
 ## Mobile UX
 
 **Haptic feedback on mobile toolbar buttons**

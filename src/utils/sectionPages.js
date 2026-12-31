@@ -84,17 +84,6 @@ export function setSectionPagesError(sectionPageCache, sectionId, error) {
   }
 }
 
-export function upsertSectionPage(sectionPageCache, sectionId, page) {
-  const current = getSectionPageEntry(sectionPageCache, sectionId)
-  if (current.status !== SECTION_PAGE_STATUS.LOADED) return sectionPageCache
-  const meta = toSectionPageMeta({ ...page, section_id: page.section_id ?? sectionId })
-  const found = current.pages.some((item) => item.id === meta.id)
-  const pages = found
-    ? current.pages.map((item) => (item.id === meta.id ? { ...item, ...meta } : item))
-    : [...current.pages, meta]
-  return setSectionPagesLoaded(sectionPageCache, sectionId, pages)
-}
-
 export function updateSectionPage(sectionPageCache, sectionId, pageId, changes) {
   const current = getSectionPageEntry(sectionPageCache, sectionId)
   if (current.status !== SECTION_PAGE_STATUS.LOADED) return sectionPageCache

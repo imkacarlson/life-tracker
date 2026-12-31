@@ -8,7 +8,6 @@ import {
   setSectionPagesLoading,
   setSectionDailySourcePage,
   updateSectionPage,
-  upsertSectionPage,
 } from '../sectionPages'
 
 const makePages = () => [
@@ -79,10 +78,8 @@ describe('getSectionPages', () => {
     expect(updateSectionPage({}, 's1', 'p1', { title: 'Ignored' })).toEqual({})
   })
 
-  it('upserts, removes, and marks tracker page metadata', () => {
-    let cache = setSectionPagesLoaded({}, 's1', [])
-    cache = upsertSectionPage(cache, 's1', makePages()[0])
-    cache = upsertSectionPage(cache, 's1', makePages()[1])
+  it('removes and marks tracker page metadata', () => {
+    let cache = setSectionPagesLoaded({}, 's1', [makePages()[0], makePages()[1]])
     expect(getSectionPages(cache, 's1').map((page) => page.id)).toEqual(['p2', 'p1'])
 
     cache = setSectionDailySourcePage(cache, 's1', 'p1')

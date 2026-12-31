@@ -1,6 +1,6 @@
-// Shared bits for the single-shot Anthropic calls (generate-daily,
-// ai-paste-recipe). The model is chosen client-side, so both helpers have to
-// cope with whatever model string arrives.
+// Shared bits for generate-daily's single-shot Anthropic call. The model is
+// chosen client-side, so both helpers have to cope with whatever model string
+// arrives.
 
 // Sonnet 5 thinks by default (4.6 didn't), and max_tokens caps thinking and
 // the answer together. At 4096 a long think used the whole budget and cut the

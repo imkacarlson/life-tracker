@@ -10,7 +10,6 @@ import {
   setSectionPagesLoading,
   setSectionDailySourcePage,
   updateSectionPage,
-  upsertSectionPage,
 } from '../utils/sectionPages'
 
 export function useSectionPageCache(userId) {
@@ -79,11 +78,6 @@ export function useSectionPageCache(userId) {
     [markSectionPagesError, markSectionPagesLoading, seedSectionPages, userId],
   )
 
-  const upsertCachedPage = useCallback((sectionId, page) => {
-    if (!sectionId || !page) return
-    setSectionPageCache((prev) => upsertSectionPage(prev, sectionId, page))
-  }, [])
-
   const updateCachedPage = useCallback((sectionId, pageId, changes) => {
     if (!sectionId || !pageId) return
     setSectionPageCache((prev) => updateSectionPage(prev, sectionId, pageId, changes))
@@ -103,7 +97,6 @@ export function useSectionPageCache(userId) {
     sectionPageCache,
     loadSectionPagesMeta,
     seedSectionPages,
-    upsertCachedPage,
     updateCachedPage,
     removeCachedPage,
     markCachedDailySourcePage,

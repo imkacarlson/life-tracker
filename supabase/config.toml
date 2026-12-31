@@ -5,11 +5,6 @@ verify_jwt = false
 import_map = "./functions/generate-daily/deno.json"
 entrypoint = "./functions/generate-daily/index.ts"
 
-[functions.ai-paste-recipe]
-enabled = true
-verify_jwt = false
-entrypoint = "./functions/ai-paste-recipe/index.ts"
-
 [functions.check-scores]
 enabled = true
 verify_jwt = false

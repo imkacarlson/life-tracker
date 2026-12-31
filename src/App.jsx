@@ -140,7 +140,6 @@ function App() {
     notebooksLoading,
     activeNotebookId,
     activeNotebook,
-    isRecipesNotebook,
     message: notebookMessage,
     setMessage: setNotebookMessage,
     createNotebook,
@@ -187,7 +186,6 @@ function App() {
     scheduleSave,
     handleTitleChange,
     createPage,
-    createPageWithContent,
     reorderSectionPages,
     setDailySourcePage,
     deletePage,
@@ -704,10 +702,8 @@ function App() {
     userId,
     loading: dataLoading,
     compactBadges,
-    isRecipesNotebook,
     isMobileViewport,
     mobileSidebarOpen,
-    session,
     onSelectNotebook: handleNotebookSelect,
     onSelectSection: handleSectionSelect,
     onSelectPage: handlePageSelect,
@@ -719,8 +715,6 @@ function App() {
     onReorderPages: reorderSectionPages,
     onOpenContextMenu: handleOpenTreeContextMenu,
     onLoadSectionPages: loadSectionPagesMeta,
-    onCreateWithContent: (title, content) =>
-      createPageWithContent(session, activeSectionId, title, content),
   }
   const settings = {
     isHub: isSettingsHub,
