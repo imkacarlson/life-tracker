@@ -13,7 +13,6 @@ export default function Workspace({
   layout,
   navigationTreeProps,
   settings,
-  editorKey,
   templateEditorProps,
   primaryEditorProps,
   treeContextMenuProps,
@@ -56,10 +55,10 @@ export default function Workspace({
         />
         {settings.isHub && <SettingsHub {...settings.hubProps} />}
         {settings.isTemplateEditing && (
-          <EditorPanel key={editorKey} {...templateEditorProps} />
+          <EditorPanel key="template" {...templateEditorProps} />
         )}
         {settings.showPrimaryEditor && (
-          <EditorPanel key={editorKey} {...primaryEditorProps} />
+          <EditorPanel key="page" {...primaryEditorProps} />
         )}
       </div>
       <TreeContextMenu {...treeContextMenuProps} />

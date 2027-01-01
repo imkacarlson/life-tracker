@@ -2,7 +2,6 @@ import {
   BulletListIcon, OrderedListIcon, TaskListIcon,
   IndentIcon, OutdentIcon,
 } from '../../ToolbarIcons'
-import { useToolbarContext } from '../ToolbarContext'
 import { cmd, isInAnyList, useIndentOutdent } from '../toolHelpers'
 import { Btn } from './ToolButton'
 
@@ -43,11 +42,10 @@ export function TaskListTool({ editor }) {
 }
 
 export function OutdentTool({ editor }) {
-  const { hasEditorTarget } = useToolbarContext()
   const { handleOutdent } = useIndentOutdent(editor)
   return (
     <Btn
-      disabled={!hasEditorTarget || !isInAnyList(editor)}
+      disabled={!isInAnyList(editor)}
       onActivate={handleOutdent}
       title="Outdent"
       ariaLabel="Outdent list item"
@@ -59,11 +57,10 @@ export function OutdentTool({ editor }) {
 }
 
 export function IndentTool({ editor }) {
-  const { hasEditorTarget } = useToolbarContext()
   const { handleIndent } = useIndentOutdent(editor)
   return (
     <Btn
-      disabled={!hasEditorTarget || !isInAnyList(editor)}
+      disabled={!isInAnyList(editor)}
       onActivate={handleIndent}
       title="Indent"
       ariaLabel="Indent list item"

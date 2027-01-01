@@ -46,8 +46,24 @@ export function reorderById(items, activeId, overId) {
 }
 
 /**
+ * Which row the pointer is on. Past either end, or in the gap between two rows,
+ * it is the nearest one.
+ *
+ * @param {number} y - the pointer's distance from the top of the screen
+ * @param {Array<{ id: string, top: number, bottom: number }>} rows
+ * @returns {string | null}
+ */
+export function findRowAt(y, rows) {
+  const distanceTo = (row) => Math.max(row.top - y, y - row.bottom, 0)
+  let nearest = null
+  for (const row of rows) {
+    if (!nearest || distanceTo(row) < distanceTo(nearest)) nearest = row
+  }
+  return nearest?.id ?? null
+}
+
+/**
  * Returns a new array where each item's `sort_order` is set to its index + 1.
- * Mirrors the integer-reindex approach used by reorderTrackers.
  *
  * @template {object} T
  * @param {T[]} items
@@ -56,6 +72,31 @@ export function reorderById(items, activeId, overId) {
 export function reindexSortOrder(items) {
   if (!Array.isArray(items)) return items
   return items.map((item, index) => ({ ...item, sort_order: index + 1 }))
+}
+
+/**
+ * Renumber a list after it was rearranged, and pick out the items whose saved
+ * position is now different, since only those need saving.
+ *
+ * @template {{ id: string, sort_order?: number | null }} T
+ * @param {T[]} items - in their new order, still carrying their old sort_order
+ * @returns {{ reordered: T[], changed: T[] }}
+ */
+export function renumberItems(items) {
+  const reordered = reindexSortOrder(items)
+  const changed = reordered.filter((item, index) => item.sort_order !== items[index].sort_order)
+  return { reordered, changed }
+}
+
+/**
+ * The position that puts a new item after all of `items`. Saving it matters:
+ * the database lists items without a position first, so they'd jump to the top.
+ *
+ * @param {{ sort_order?: number | null }[]} items
+ * @returns {number}
+ */
+export function nextSortOrder(items) {
+  return Math.max(0, ...items.map((item) => item.sort_order ?? 0)) + 1
 }
 
 /**

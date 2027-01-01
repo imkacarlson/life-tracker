@@ -1,25 +1,9 @@
 import { Extension } from '@tiptap/core'
-import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { scrollElementIntoViewWithToolbar } from '../utils/scrollIntoViewWithToolbar'
 
 export const findInDocPluginKey = new PluginKey('findInDoc')
-
-// Build the selection used to scroll a match into view.
-//
-// Literal matches are inline text ranges, so {from,to} is a valid TextSelection.
-// AI matches are whole-block node ranges; selecting across a node's *outer*
-// boundaries is not a valid inline selection (ProseMirror warns "endpoint not
-// pointing into a node with inline content" inside table cells) and leaves the
-// selection degenerate, so scrollIntoView has nothing to scroll to. For AI
-// matches we snap to a valid position just inside the block instead.
-const selectionForMatch = (doc, match, mode) => {
-  if (mode === 'ai') {
-    const inside = Math.min(match.from + 1, doc.content.size)
-    return Selection.near(doc.resolve(inside), 1)
-  }
-  return TextSelection.create(doc, match.from, match.to)
-}
 
 // Scroll the rendered current-match element to the vertical center of the
 // editor's safe band. Find navigation runs while the find input/button is
@@ -38,7 +22,7 @@ const scrollCurrentMatchIntoView = (view) => {
   if (!view?.dom) return
 
   const runScroll = () => {
-    const element = view.dom.querySelector('.find-match.current, .ai-find-match.current')
+    const element = view.dom.querySelector('.find-match.current')
     if (!element?.getBoundingClientRect) return
     const container = view.dom.closest('.editor-panel') ?? null
     const toolbarEl =
@@ -155,11 +139,16 @@ const computeMatches = (doc, query) => {
   return matches
 }
 
+// Start from where you are in the page, as a browser's own Find does.
+const findFirstMatchIndex = (matches, selectionStart) => {
+  if (matches.length === 0) return -1
+  return Math.max(0, matches.findIndex((match) => match.from >= selectionStart))
+}
+
 const createEmptyState = () => ({
   query: '',
   matches: [],
   index: -1,
-  mode: 'literal',
 })
 
 const FindInDoc = Extension.create({
@@ -180,35 +169,14 @@ const FindInDoc = Extension.create({
           if (!dispatch) return true
           const normalized = normalizeQuery(query)
           const matches = normalized ? computeMatches(state.doc, normalized) : []
-          const index = matches.length > 0 ? 0 : -1
+          const index = findFirstMatchIndex(matches, state.selection.from)
           const nextTr = tr.setMeta(findInDocPluginKey, {
             query: normalized,
             index,
           })
           if (matches.length > 0) {
-            const { from, to } = matches[0]
+            const { from, to } = matches[index]
             nextTr.setSelection(TextSelection.create(state.doc, from, to))
-          }
-          dispatch(nextTr)
-          if (matches.length > 0) scrollCurrentMatchIntoView(view)
-          return true
-        },
-      // AI find supplies whole-block ranges (resolved from matching block ids)
-      // instead of literal substring ranges. Everything downstream — counter,
-      // next/prev, scroll — reuses the same `matches` array.
-      setAiMatches:
-        (ranges) =>
-        ({ tr, state, dispatch, view }) => {
-          if (!dispatch) return true
-          const matches = Array.isArray(ranges) ? ranges : []
-          const index = matches.length > 0 ? 0 : -1
-          const nextTr = tr.setMeta(findInDocPluginKey, {
-            aiMatches: matches,
-            mode: 'ai',
-            index,
-          })
-          if (matches.length > 0) {
-            nextTr.setSelection(selectionForMatch(state.doc, matches[0], 'ai'))
           }
           dispatch(nextTr)
           if (matches.length > 0) scrollCurrentMatchIntoView(view)
@@ -232,7 +200,9 @@ const FindInDoc = Extension.create({
           const nextIndex = (currentIndex + 1) % matches.length
           const nextTr = tr
             .setMeta(findInDocPluginKey, { index: nextIndex })
-            .setSelection(selectionForMatch(state.doc, matches[nextIndex], pluginState?.mode))
+            .setSelection(
+              TextSelection.create(state.doc, matches[nextIndex].from, matches[nextIndex].to),
+            )
           dispatch(nextTr)
           scrollCurrentMatchIntoView(view)
           return true
@@ -248,7 +218,9 @@ const FindInDoc = Extension.create({
           const nextIndex = (currentIndex - 1 + matches.length) % matches.length
           const nextTr = tr
             .setMeta(findInDocPluginKey, { index: nextIndex })
-            .setSelection(selectionForMatch(state.doc, matches[nextIndex], pluginState?.mode))
+            .setSelection(
+              TextSelection.create(state.doc, matches[nextIndex].from, matches[nextIndex].to),
+            )
           dispatch(nextTr)
           scrollCurrentMatchIntoView(view)
           return true
@@ -264,6 +236,11 @@ const FindInDoc = Extension.create({
           return true
         }
         return false
+      },
+      Escape: () => {
+        if (!findInDocPluginKey.getState(this.editor.state)?.query) return false
+        this.storage.close?.()
+        return true
       },
       F3: () => {
         this.editor.commands.findNext()
@@ -292,45 +269,9 @@ const FindInDoc = Extension.create({
             let query = prev.query
             let matches = prev.matches
             let index = prev.index
-            let mode = prev.mode || 'literal'
 
-            // Switching into AI mode: adopt the supplied whole-block ranges and
-            // stop running literal substring matching.
-            if (Array.isArray(meta?.aiMatches)) {
-              mode = 'ai'
-              matches = meta.aiMatches
-              index = matches.length > 0 ? 0 : -1
-              return { query, matches, index, mode }
-            }
-
-            // A literal query always reverts to literal mode.
             if (typeof meta?.query === 'string') {
-              mode = 'literal'
               query = normalizeQuery(meta.query)
-            }
-
-            if (mode === 'ai') {
-              // Keep AI matches; remap their positions across edits so the
-              // block highlights survive document changes.
-              if (tr.docChanged && matches.length) {
-                matches = matches
-                  .map((m) => {
-                    const from = tr.mapping.map(m.from, 1)
-                    const to = tr.mapping.map(m.to, -1)
-                    return to > from ? { from, to } : null
-                  })
-                  .filter(Boolean)
-              }
-              if (!matches.length) {
-                index = -1
-              } else if (typeof meta?.index === 'number') {
-                index = Math.max(0, Math.min(meta.index, matches.length - 1))
-              } else if (index >= matches.length) {
-                index = matches.length - 1
-              } else if (index < 0) {
-                index = 0
-              }
-              return { query, matches, index, mode }
             }
 
             const shouldRecompute = tr.docChanged || typeof meta?.query === 'string'
@@ -348,7 +289,7 @@ const FindInDoc = Extension.create({
               index = matches.length - 1
             }
 
-            return { query, matches, index, mode }
+            return { query, matches, index }
           },
         },
         props: {
@@ -358,17 +299,6 @@ const FindInDoc = Extension.create({
               return DecorationSet.empty
             }
 
-            // AI mode: whole-block node decorations using the deep-link look.
-            if (pluginState.mode === 'ai') {
-              const decorations = pluginState.matches.map((match, idx) =>
-                Decoration.node(match.from, match.to, {
-                  class: idx === pluginState.index ? 'ai-find-match current' : 'ai-find-match',
-                }),
-              )
-              return DecorationSet.create(state.doc, decorations)
-            }
-
-            // Literal mode: inline substring decorations (unchanged).
             if (!pluginState.query) {
               return DecorationSet.empty
             }

@@ -7,7 +7,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 export default defineConfig([
   // These paths contain generated output, disposable diagnostics, or local
   // reference clones. They are not part of the application lint boundary.
-  globalIgnores(['dist/**', 'docmost/**', 'notesnook/**', 'tmp/**', 'sw.js']),
+  globalIgnores(['dist/**', 'docmost/**', 'notesnook/**', 'tmp/**']),
   {
     files: ['**/*.{js,jsx}'],
     extends: [

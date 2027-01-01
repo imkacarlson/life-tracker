@@ -76,6 +76,22 @@ export function setSectionPagesLoaded(sectionPageCache, sectionId, pages) {
   }
 }
 
+/**
+ * Fills in many sections at once from a single list of pages. Sections in
+ * `sectionIds` with no pages in the list are marked as loaded and empty.
+ */
+export function setAllSectionPagesLoaded(sectionPageCache, sectionIds, pages) {
+  const pagesBySection = new Map(sectionIds.map((id) => [id, []]))
+  for (const page of pages) {
+    pagesBySection.get(page.section_id)?.push(page)
+  }
+  const next = { ...sectionPageCache }
+  for (const [sectionId, sectionPages] of pagesBySection) {
+    next[sectionId] = makeSectionPageEntry(SECTION_PAGE_STATUS.LOADED, sectionPages)
+  }
+  return next
+}
+
 export function setSectionPagesError(sectionPageCache, sectionId, error) {
   const current = getSectionPageEntry(sectionPageCache, sectionId)
   return {
@@ -101,6 +117,22 @@ export function removeSectionPage(sectionPageCache, sectionId, pageId) {
     sectionId,
     current.pages.filter((page) => page.id !== pageId),
   )
+}
+
+/**
+ * Brings the open section's page list in line with a fresh list from the
+ * server. Fields the fresh list doesn't carry are kept. The open page always
+ * stays, so the editor is never pulled out from under you.
+ */
+export function mergeFreshPages(currentPages, freshPages, openPageId) {
+  const currentById = new Map(currentPages.map((page) => [page.id, page]))
+  const merged = freshPages.map((page) => ({
+    ...currentById.get(page.id),
+    ...toSectionPageMeta(page),
+  }))
+  const openPage = currentById.get(openPageId)
+  if (openPage && !merged.some((page) => page.id === openPageId)) merged.push(openPage)
+  return sortSectionPages(merged)
 }
 
 export function setSectionDailySourcePage(sectionPageCache, sectionId, pageId) {

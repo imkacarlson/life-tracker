@@ -1,48 +1,75 @@
+import { useEffect, useRef } from 'react'
+import { useEditorUIStore } from '../../stores/editorUIStore'
+import { needsAttention } from '../../utils/saveStatus'
+
 function EditorHeader({
+  pageId,
   title,
   onTitleChange,
+  onTitleDone,
   onDelete,
   saveStatus,
-  hasEditorTarget,
   editorTransitioning,
-  message,
   titleReadOnly,
   editorLocked,
-  controlsDisabled,
-  hasHeaderActions,
   headerActions,
   showDelete,
 }) {
+  const titleInputRef = useRef(null)
+  const titleFocusPageId = useEditorUIStore((state) => state.titleFocusPageId)
+  const setTitleFocusPageId = useEditorUIStore((state) => state.setTitleFocusPageId)
+  const locked = titleReadOnly || editorLocked
+
+  // A new page starts with its title selected, so you can type over "Untitled".
+  const shouldFocusTitle = Boolean(pageId) && titleFocusPageId === pageId && !locked
+  useEffect(() => {
+    if (!shouldFocusTitle) return
+    titleInputRef.current?.focus()
+    titleInputRef.current?.select()
+    setTitleFocusPageId(null)
+  }, [shouldFocusTitle, setTitleFocusPageId])
+
+  const handleKeyDown = (event) => {
+    if (event.nativeEvent.isComposing) return
+    const movesOn = ['Enter', 'ArrowDown', 'Tab'].includes(event.key) && !event.shiftKey
+    if (!movesOn || !onTitleDone) return
+    event.preventDefault()
+    onTitleDone()
+  }
+
   return (
     <div className="editor-header">
       <div className="title-row">
         <input
+          ref={titleInputRef}
           className="title-input"
           value={title}
           onChange={(event) => {
-            if (titleReadOnly || editorLocked) return
-            onTitleChange(event.target.value)
+            if (!locked) onTitleChange(event.target.value)
           }}
-          placeholder="Tracker title"
-          disabled={controlsDisabled}
-          readOnly={titleReadOnly || editorLocked}
+          onFocus={(event) => {
+            if (event.target.value === 'Untitled') event.target.select()
+          }}
+          onKeyDown={handleKeyDown}
+          // Blank while loading, so a page never looks untitled for a moment.
+          placeholder={locked ? '' : 'Untitled'}
+          aria-label="Page title"
+          enterKeyHint="next"
+          readOnly={locked}
         />
-        {hasHeaderActions && (
-          <div className="title-actions">
-            {headerActions}
-            {showDelete && (
-              <button className="ghost" onClick={onDelete} disabled={controlsDisabled}>
-                Delete
-              </button>
-            )}
-          </div>
-        )}
+        <div className="title-actions">
+          {headerActions}
+          {showDelete && (
+            <button type="button" className="ghost" onClick={onDelete}>
+              Delete
+            </button>
+          )}
+        </div>
       </div>
       <div className="status-row">
-        <span className="subtle">
-          {editorTransitioning ? 'Loading...' : hasEditorTarget ? saveStatus : 'No tracker selected'}
+        <span className={needsAttention(saveStatus) ? 'save-status-attention' : 'subtle'}>
+          {editorTransitioning ? 'Loading\u2026' : saveStatus}
         </span>
-        {message && <span className="message-inline">{message}</span>}
       </div>
     </div>
   )

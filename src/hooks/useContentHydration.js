@@ -1,6 +1,10 @@
 import { useCallback } from 'react'
 import { supabase } from '../lib/supabase'
 import { collectStoragePaths, applySignedUrls } from '../utils/contentHelpers'
+import { withTimeout } from '../utils/promiseTimeout'
+
+// The page waits for its image links. Past this, show the text without them.
+const IMAGE_LINKS_TIMEOUT_MS = 4000
 
 export const useContentHydration = (session) => {
   const hydrateContentWithSignedUrls = useCallback(
@@ -10,20 +14,16 @@ export const useContentHydration = (session) => {
       collectStoragePaths(content, paths)
       if (paths.size === 0) return content
 
-      const entries = await Promise.all(
-        Array.from(paths).map(async (path) => {
-          const { data, error } = await supabase.storage
-            .from('tracker-images')
-            .createSignedUrl(path, 60 * 60)
-          if (error || !data?.signedUrl) return [path, null]
-          return [path, data.signedUrl]
-        }),
+      const { data } = await withTimeout(
+        supabase.storage.from('tracker-images').createSignedUrls(Array.from(paths), 60 * 60),
+        IMAGE_LINKS_TIMEOUT_MS,
+        () => ({ data: [] }),
       )
 
-      const signedMap = entries.reduce((acc, [path, url]) => {
-        if (url) acc[path] = url
-        return acc
-      }, {})
+      const signedMap = {}
+      for (const { path, signedUrl } of data ?? []) {
+        if (signedUrl) signedMap[path] = signedUrl
+      }
 
       return applySignedUrls(content, signedMap)
     },

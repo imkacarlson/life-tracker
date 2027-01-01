@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Schema } from '@tiptap/pm/model'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
-import { getToolbarEditorState, isTextColorActive } from '../toolbarEditorState'
+import { getToolbarEditorState } from '../toolbarEditorState'
 
 const schema = new Schema({
   nodes: {
@@ -41,7 +41,6 @@ const makeEditor = (
     state,
     schema,
     isActive(name, attrs) {
-      if (typeof name === 'object') return activeStates.has(`align:${name.textAlign}`)
       if (name === 'heading') return activeStates.has(`heading:${attrs?.level}`)
       return activeStates.has(name)
     },
@@ -65,7 +64,7 @@ describe('getToolbarEditorState', () => {
 
   it('captures every shared editor value that changes a toolbar affordance', () => {
     const editor = makeEditor(paragraphState('bold line', 'bold'), {
-      active: ['strike', 'heading:1', 'bulletList', 'align:center'],
+      active: ['strike', 'heading:1', 'bulletList'],
       cellShading: '#00ff00',
     })
 
@@ -74,7 +73,6 @@ describe('getToolbarEditorState', () => {
       strike: true,
       heading1: true,
       bulletList: true,
-      alignCenter: true,
       cellShading: '#00ff00',
     })
   })
@@ -95,17 +93,5 @@ describe('getToolbarEditorState', () => {
 
     expect(bold).not.toEqual(plain)
     expect(shaded).not.toEqual(plain)
-  })
-})
-
-describe('isTextColorActive', () => {
-  it('uses the remembered color when checking the selection', () => {
-    const editor = makeEditor(paragraphState('line'), { active: ['textStyle:#ff0000'] })
-    editor.isActive = (name, attrs) =>
-      name === 'textStyle' && attrs?.color === '#ff0000'
-
-    expect(isTextColorActive(editor, '#ff0000')).toBe(true)
-    expect(isTextColorActive(editor, '#00ff00')).toBe(false)
-    expect(isTextColorActive(editor, null)).toBe(false)
   })
 })

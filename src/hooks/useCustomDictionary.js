@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { isTouchOnlyDevice } from '../utils/device'
 import { addWord as addWordToChecker } from '../lib/spellChecker'
+import { showError } from '../stores/noticeStore'
 
 // Custom spell-check dictionary, synced across devices via Supabase.
 //
@@ -11,7 +12,6 @@ import { addWord as addWordToChecker } from '../lib/spellChecker'
 // (buffered until the dictionary finishes loading), and exposes addWord() for
 // the right-click "Add to dictionary" action.
 export const useCustomDictionary = (userId) => {
-  const [words, setWords] = useState([])
   // Lowercased set for case-insensitive dedupe.
   const loadedRef = useRef(new Set())
   const isDesktop = !isTouchOnlyDevice()
@@ -33,18 +33,15 @@ export const useCustomDictionary = (userId) => {
       if (cancelled) return
 
       const seen = new Set()
-      const list = []
       for (const row of data ?? []) {
         const word = row?.word
         if (!word) continue
         const lower = word.toLowerCase()
         if (seen.has(lower)) continue
         seen.add(lower)
-        list.push(word)
         addWordToChecker(word)
       }
       loadedRef.current = seen
-      setWords(list)
     })()
 
     return () => {
@@ -64,9 +61,8 @@ export const useCustomDictionary = (userId) => {
         return
       }
 
-      // Optimistic: update local state + checker immediately, roll back on error.
+      // Stop underlining it right away, before the save finishes.
       loadedRef.current.add(lower)
-      setWords((prev) => [...prev, word])
       addWordToChecker(word)
 
       const { error } = await supabase
@@ -74,13 +70,12 @@ export const useCustomDictionary = (userId) => {
         .insert({ user_id: userId, word })
 
       if (error) {
-        console.error('Failed to save custom word:', error)
         loadedRef.current.delete(lower)
-        setWords((prev) => prev.filter((w) => w !== word))
+        showError(`Couldn’t save “${word}” to your dictionary`, error)
       }
     },
     [isDesktop, userId],
   )
 
-  return { words, addWord }
+  return { addWord }
 }

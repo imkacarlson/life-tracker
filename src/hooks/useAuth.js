@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
 import { withTimeout } from '../utils/promiseTimeout'
+import { describeError } from '../utils/plainErrors'
+import { showError } from '../stores/noticeStore'
 
 const getUserId = (value) => value?.user?.id ?? null
 
@@ -17,6 +19,7 @@ const GET_SESSION_TIMEOUT_RESULT = {
 export const useAuth = () => {
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
+  // What went wrong with signing in, shown on the sign-in screen.
   const [message, setMessage] = useState('')
 
   useEffect(() => {
@@ -57,19 +60,21 @@ export const useAuth = () => {
   const signIn = async (email, password) => {
     setMessage('')
     const { error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) setMessage(error.message)
+    if (error) setMessage(describeError('Couldn\u2019t sign in', error))
   }
 
+  // Gives back true if it worked.
   const signOut = async () => {
     setMessage('')
-    await supabase.auth.signOut()
+    const { error } = await supabase.auth.signOut()
+    if (error) showError('Couldn\u2019t sign out', error)
+    return !error
   }
 
   return {
     session,
     loading,
     message,
-    setMessage,
     signIn,
     signOut,
     userId: getUserId(session),

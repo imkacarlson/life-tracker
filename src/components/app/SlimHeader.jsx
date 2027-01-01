@@ -1,19 +1,16 @@
 import GearMenu from './GearMenu'
-import GlitchFlagButton from './GlitchFlagButton'
 
 function SlimHeader({
-  notebookTitle,
-  sectionTitle,
-  pageTitle,
-  mobileTitle,
+  breadcrumb,
   settingsActive = false,
   sidebarOpen = false,
   onToggleSidebar,
   onOpenSettings,
   onSignOut,
 }) {
-  const breadcrumbParts = [notebookTitle, sectionTitle, pageTitle].filter(Boolean)
-  const compactTitle = mobileTitle || pageTitle || sectionTitle || notebookTitle || 'Life Tracker'
+  const fullTitle = breadcrumb.join(' / ') || 'Life Tracker'
+  // A phone only has room for where you are, not how you got there.
+  const compactTitle = breadcrumb.at(-1) ?? 'Life Tracker'
 
   return (
     <header className="slim-header">
@@ -31,8 +28,8 @@ function SlimHeader({
           <LogoMark />
         </div>
         <div className="breadcrumb-wrap">
-          <p className="breadcrumb breadcrumb-full" title={breadcrumbParts.join(' / ')}>
-            {breadcrumbParts.length > 0 ? breadcrumbParts.join(' / ') : 'Life Tracker'}
+          <p className="breadcrumb breadcrumb-full" title={fullTitle}>
+            {fullTitle}
           </p>
           <p className="breadcrumb breadcrumb-mobile" title={compactTitle}>
             {compactTitle}
@@ -40,7 +37,6 @@ function SlimHeader({
         </div>
       </div>
       <div className="slim-header-right">
-        <GlitchFlagButton />
         <GearMenu settingsActive={settingsActive} onOpenSettings={onOpenSettings} onSignOut={onSignOut} />
       </div>
     </header>

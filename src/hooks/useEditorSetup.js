@@ -30,10 +30,10 @@ import {
   ArrowMoveToLineEnd,
   ListIndentShortcut,
   ListSelectShortcut,
-  ListEnterOutdent,
   ListExitOnEmpty,
   ListBackspaceOutdent,
   ListDeleteBlankLine,
+  KeepTabInEditor,
   MobileLongPressSelect,
 } from '../extensions/keyboardShortcuts'
 import FindInDoc from '../extensions/findInDoc'
@@ -56,7 +56,7 @@ export const useEditorSetup = ({
   editorSession,
   sessionKey,
   scheduleSave,
-  scheduleSettingsSave,
+  onTemplateChange,
   pendingEditTapRef,
   touchNavigationGuard,
   onNavigateHash,
@@ -88,6 +88,10 @@ export const useEditorSetup = ({
 
   const editor = useEditor(
     {
+      // Our own marker for which session this editor was built for. The editor is
+      // replaced just after the session changes, so for a moment the two differ.
+      sessionKey,
+      builtWhileLoading: isLoading,
       extensions: [
         StarterKit.configure({
           bulletList: false,
@@ -125,10 +129,10 @@ export const useEditorSetup = ({
         ListIndentShortcut,
         ListSelectShortcut,
         MobileLongPressSelect,
-        ListEnterOutdent,
         ListExitOnEmpty,
         ListBackspaceOutdent,
         ListDeleteBlankLine,
+        KeepTabInEditor,
         EnsureNodeIds,
         SecureImage.configure({ inline: false, allowBase64: false }),
         TableDragEscape,
@@ -138,7 +142,10 @@ export const useEditorSetup = ({
         TableCellWithBackground,
         FindInDoc,
         Placeholder.configure({
-          placeholder: 'Start writing your tracker...',
+          placeholder: 'Start writing…',
+          // The editor is briefly read-only after opening a page on a phone and
+          // while checking for changes. Without this the hint would blink.
+          showOnlyWhenEditable: false,
         }),
         HighlightPreserve,
         ItalicCaret,
@@ -192,8 +199,10 @@ export const useEditorSetup = ({
     if (!editor) return
     const handleUpdate = () => {
       const session = editorSessionRef.current
+      // Never save one page's text into another.
+      if (editor.options.sessionKey !== session.id) return
       if (session.mode === 'template') {
-        scheduleSettingsSave(editor.getJSON())
+        onTemplateChange(editor.getJSON())
         return
       }
       if (session.status !== 'ready') return
@@ -203,7 +212,13 @@ export const useEditorSetup = ({
     }
     editor.on('update', handleUpdate)
     return () => editor.off('update', handleUpdate)
-  }, [editor, sessionKey, scheduleSave, scheduleSettingsSave])
+  }, [editor, sessionKey, scheduleSave, onTemplateChange])
 
-  return { editor, suppressFocusRef }
+  const editorMatchesSession = editor?.options.sessionKey === sessionKey
+
+  // An editor built before the page's text arrived is empty. Keep the loading
+  // placeholder up until it has been replaced, so a blank page never flashes.
+  const editorHasContent = !isLoading && editor?.options.builtWhileLoading === false
+
+  return { editor, editorMatchesSession, editorHasContent, suppressFocusRef }
 }

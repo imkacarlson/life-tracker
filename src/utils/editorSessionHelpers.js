@@ -30,8 +30,8 @@ export function computeSessionStatusSync(mode, activePage) {
 }
 
 /**
- * Derives a stable React key string for the editor session.
- * Changing this key unmounts and remounts the Tiptap editor with fresh content.
+ * Derives a stable key string for the editor session.
+ * Changing this key replaces the Tiptap editor with one holding fresh content.
  */
 export function computeSessionKey(mode, activePageId, nonce, activePage, settingsContentVersion) {
   if (mode === 'idle') return 'idle'

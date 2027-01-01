@@ -8,10 +8,11 @@
 .pwa-update-pill {
   position: fixed;
   right: var(--space-md);
-  bottom: calc(var(--space-md) + env(safe-area-inset-bottom, 0px));
-  z-index: 80; /* above modals (70) so a bad deploy is always recoverable */
+  /* On a phone this sits just above the bottom toolbar. */
+  bottom: calc(var(--space-md) + var(--toolbar-height, 0px) + env(safe-area-inset-bottom, 0px));
+  z-index: 80; /* above menus so a bad deploy is always recoverable */
   font-family: var(--font-body);
-  box-shadow: 0 4px 16px rgba(28, 25, 23, 0.14);
+  box-shadow: var(--shadow-float);
 }
 
 /* Full banner */

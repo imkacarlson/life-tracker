@@ -1,47 +1,33 @@
-import { useMemo } from 'react'
+import { useState } from 'react'
 
-function TablePicker({
-  pickerRef,
-  size,
-  setSize,
-  onInsert,
-  onClose,
-  gridSize = 5,
-}) {
-  const grid = useMemo(
-    () =>
-      Array.from({ length: gridSize }, (_, rowIndex) =>
-        Array.from({ length: gridSize }, (_, colIndex) => ({
-          row: rowIndex + 1,
-          col: colIndex + 1,
-        })),
-      ),
-    [gridSize],
-  )
+const GRID_SIZE = 5
+const CELLS = Array.from({ length: GRID_SIZE * GRID_SIZE }, (_, index) => ({
+  rows: Math.floor(index / GRID_SIZE) + 1,
+  cols: (index % GRID_SIZE) + 1,
+}))
+
+/** Pick a table size: the cell you tap is the table's bottom-right corner. */
+function TablePicker({ onInsert }) {
+  const [size, setSize] = useState({ rows: 2, cols: 2 })
 
   return (
     <>
-      <div className="table-picker-backdrop" onClick={onClose} aria-hidden="true" />
-      <div className="table-picker" ref={pickerRef}>
-        <div className="table-picker-grid">
-          {grid.map((row) =>
-            row.map((cell) => {
-              const isActive = cell.row <= size.rows && cell.col <= size.cols
-              return (
-                <div
-                  key={`${cell.row}-${cell.col}`}
-                  className={`table-picker-cell ${isActive ? 'active' : ''}`}
-                  onMouseEnter={() => setSize({ rows: cell.row, cols: cell.col })}
-                  onClick={() => onInsert(cell.row, cell.col)}
-                />
-              )
-            }),
-          )}
-        </div>
-        <div className="table-picker-label">
-          {size.rows} × {size.cols}
-        </div>
+      <div className="table-picker-grid">
+        {CELLS.map(({ rows, cols }) => (
+          <button
+            key={`${rows}-${cols}`}
+            type="button"
+            className={`table-picker-cell ${rows <= size.rows && cols <= size.cols ? 'active' : ''}`}
+            aria-label={`${rows} rows by ${cols} columns`}
+            onMouseEnter={() => setSize({ rows, cols })}
+            onFocus={() => setSize({ rows, cols })}
+            onClick={() => onInsert(rows, cols)}
+          />
+        ))}
       </div>
+      <p className="table-picker-label">
+        {size.rows} × {size.cols}
+      </p>
     </>
   )
 }

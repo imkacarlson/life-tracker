@@ -55,11 +55,11 @@ describe('resolveNavHierarchy cache', () => {
     expect(result).toEqual({ notebookId: 'nb-1', sectionId: 'sec-1', pageId: 'page-1', blockId: null })
   })
 
-  it('returns null and does not cache when Supabase returns an error', async () => {
+  it('reports a failed load, not a missing page, and does not cache it', async () => {
     mockPageQuery(null, new Error('network error'))
 
     const result = await resolveNavHierarchy({ pageId: 'page-1' })
-    expect(result).toBeNull()
+    expect(result).toEqual({ loadFailed: true })
 
     // After an error, a subsequent call should hit Supabase again (not cached)
     mockPageQuery({

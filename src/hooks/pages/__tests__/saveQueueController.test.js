@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createSaveQueueController } from '../saveQueueController'
+import { SAVE_STATUS } from '../../../utils/saveStatus'
 
 const payload = (title, text, updatedAt = '2026-08-09T12:00:00.000Z') => ({
   title,
@@ -140,7 +141,7 @@ describe('save queue concurrency and failures', () => {
 
     await vi.advanceTimersByTimeAsync(2000)
     expect(persistPage).toHaveBeenCalledTimes(1)
-    expect(onError).toHaveBeenCalledWith('offline')
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'offline' }))
     await vi.advanceTimersByTimeAsync(4999)
     expect(persistPage).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
@@ -192,7 +193,7 @@ describe('save queue concurrency and failures', () => {
     expect(onConflict).toHaveBeenCalledWith(
       expect.objectContaining({ pageId: 'page-a', serverTitle: 'Remote' }),
     )
-    expect(onStatusChange).toHaveBeenLastCalledWith('page-a', 'Conflict')
+    expect(onStatusChange).toHaveBeenLastCalledWith('page-a', SAVE_STATUS.CONFLICT)
     expect(onError).not.toHaveBeenCalled()
   })
 })
@@ -223,7 +224,7 @@ describe('save-time conflict when the other device wrote earlier by the clock', 
     )
     expect(onSaved).not.toHaveBeenCalled()
     expect(clearDraft).not.toHaveBeenCalled()
-    expect(onStatusChange).toHaveBeenLastCalledWith('page-a', 'Conflict')
+    expect(onStatusChange).toHaveBeenLastCalledWith('page-a', SAVE_STATUS.CONFLICT)
     expect(persistPage).toHaveBeenCalledTimes(1)
   })
 })
@@ -324,7 +325,7 @@ describe('flushAll keepalive beacon', () => {
     expect(persistPageBeacon).toHaveBeenCalledWith('page-a', nextPayload, 'server-old-a')
     expect(persistPage).not.toHaveBeenCalled()
     expect(onSaved).toHaveBeenCalledTimes(1)
-    expect(onStatusChange).toHaveBeenLastCalledWith('page-a', 'Saved')
+    expect(onStatusChange).toHaveBeenLastCalledWith('page-a', SAVE_STATUS.SAVED)
     expect(knownTimestamps['page-a']).toBe('2026-08-09T12:34:56.000Z')
   })
 

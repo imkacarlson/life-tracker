@@ -1,14 +1,19 @@
 import { supabase } from '../../../lib/supabase'
+import { showAlert } from '../../../stores/dialogStore'
 import { useEditorUIStore } from '../../../stores/editorUIStore'
+import { useNavigationSelectionStore } from '../../../stores/navigationSelectionStore'
+import { hideNotice, showProgress } from '../../../stores/noticeStore'
 import {
   hasMeaningfulTemplate,
   hydrateContentWithSignedUrls,
   normalizeTemplateContent,
 } from '../templateHelpers'
 import { buildDailyInsertContent } from './dailyDocBuilders'
+import { useDailyInsert } from './useDailyInsert'
 
 export function useAiDaily({
   editor,
+  ready,
   notebookId,
   sectionId,
   pageId,
@@ -17,6 +22,8 @@ export function useAiDaily({
   loadPageContentById,
   userId,
 }) {
+  useDailyInsert({ editor, pageId, ready })
+
   const loadDailyTemplateNodes = async () => {
     if (!userId) return []
     const { data, error } = await supabase
@@ -35,23 +42,27 @@ export function useAiDaily({
     return JSON.parse(JSON.stringify(nodes))
   }
 
-  const handleGenerateToday = async () => {
-    const { aiLoading, setAiLoading } = useEditorUIStore.getState()
+  const handleGenerateDaily = async (selectedDate) => {
+    const { aiLoading, setAiLoading, setDailyInsert } = useEditorUIStore.getState()
     if (!editor || aiLoading) return
+
+    const sourcePage =
+      dailySourcePage ?? (allPages || []).find((page) => page.isDailySource) ?? null
+    if (!sourcePage) {
+      void showAlert({
+        title: 'Choose a tracker page first',
+        message:
+          'AI Daily reads your tasks from one page in this section. Open that page, then pick More \u2192 Set this page as tracker.',
+      })
+      return
+    }
+
     setAiLoading(true)
+    const progressNotice = showProgress('Writing AI Daily\u2026')
+    setDailyInsert({ pageId, position: editor.state.selection.to, content: null })
     try {
-      const provider = localStorage.getItem('ai-provider') || 'anthropic'
-      const model = localStorage.getItem('ai-model') || 'claude-sonnet-5-5'
-      const selectedDate = useEditorUIStore.getState().aiDailyDate
       const today = selectedDate.toLocaleDateString('en-CA')
       const dayOfWeek = selectedDate.toLocaleDateString('en-US', { weekday: 'long' })
-
-      const sourcePage =
-        dailySourcePage ?? (allPages || []).find((page) => page.isDailySource) ?? null
-      if (!sourcePage) {
-        alert('Set a tracker page first (Pages sidebar > Set tracker).')
-        return
-      }
 
       let sourceContent = null
       if (sourcePage.id === pageId) {
@@ -79,12 +90,22 @@ export function useAiDaily({
       }
 
       const { data, error } = await supabase.functions.invoke('generate-daily', {
-        body: { provider, model, trackerPages: sourcePagesForModel, today, dayOfWeek },
+        body: {
+          // Only the older generate-daily function reads these two. Remove them
+          // once the current one is deployed.
+          provider: 'anthropic',
+          model: 'claude-sonnet-5-5',
+          trackerPages: sourcePagesForModel,
+          today,
+          dayOfWeek,
+        },
         headers: {
           Authorization: `Bearer ${session.access_token}`,
         },
       })
-      if (error) throw error
+      if (error) {
+        throw new Error('The server didn\u2019t answer. Check your connection and try again.', { cause: error })
+      }
       const asapTasks = Array.isArray(data?.asap)
         ? data.asap
         : Array.isArray(data?.tasks)
@@ -99,7 +120,11 @@ export function useAiDaily({
         templateNodes = []
       }
       if (asapTasks.length === 0 && fyiTasks.length === 0 && templateNodes.length === 0) {
-        alert('No tasks generated. Check your tracker pages have content.')
+        setDailyInsert(null)
+        void showAlert({
+          title: 'Nothing to add',
+          message: `AI Daily found no tasks for that day on \u201c${sourcePage.title}\u201d.`,
+        })
         return
       }
 
@@ -113,17 +138,26 @@ export function useAiDaily({
         sectionId,
         sourcePageId: sourcePage.id,
       })
-      if (!editor.state.selection.empty) {
-        editor.commands.setTextSelection(editor.state.selection.to)
+      const target = useEditorUIStore.getState().dailyInsert
+      setDailyInsert({ ...target, content: insertContent })
+      if (useNavigationSelectionStore.getState().activePageId !== target.pageId) {
+        void showAlert({
+          title: 'AI Daily is ready',
+          message: 'You opened another page while it was being written. It will be added when you go back to the page you started from.',
+        })
       }
-      editor.chain().focus().insertContent(insertContent).run()
     } catch (err) {
       console.error('AI generation failed:', err)
-      alert('Failed to generate tasks: ' + (err.message || String(err)))
+      setDailyInsert(null)
+      void showAlert({
+        title: 'AI Daily didn\u2019t work',
+        message: err.message || String(err),
+      })
     } finally {
+      hideNotice(progressNotice)
       setAiLoading(false)
     }
   }
 
-  return { handleGenerateToday }
+  return { handleGenerateDaily }
 }

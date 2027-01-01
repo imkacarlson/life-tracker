@@ -14,9 +14,6 @@ const isWhitespace = (char) => /\s/.test(char)
  *  - the cursor isn't inside a text block,
  *  - the cursor sits on whitespace (no word).
  *
- * Note: parent text offsets map cleanly to document positions for plain-text
- * blocks (the normal tracker case). Inline atom nodes are out of scope.
- *
  * @param {import('@tiptap/pm/state').EditorState} state
  * @returns {{ from: number, to: number } | null}
  */
@@ -28,7 +25,9 @@ export const getWordRangeAt = (state) => {
   const parent = $from.parent
   if (!parent || !parent.isTextblock) return null
 
-  const text = parent.textContent
+  // A line break takes up one position but has no text, so give it a character
+  // to keep the text and the document positions in step.
+  const text = parent.textBetween(0, parent.content.size, null, '\n')
   const offset = $from.parentOffset
 
   // Scan left to the start of the word.

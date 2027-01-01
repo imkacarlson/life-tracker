@@ -4,7 +4,7 @@ export {
   ListIndentShortcut,
   ListSelectShortcut,
   ListExitOnEmpty,
-  ListEnterOutdent,
+  KeepTabInEditor,
   ListBackspaceOutdent,
   ListDeleteBlankLine,
   MobileLongPressSelect,

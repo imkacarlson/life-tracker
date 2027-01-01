@@ -16,6 +16,9 @@ import {
 } from '../utils/navigationTarget'
 import { SECTION_PAGE_STATUS, getSectionPageEntry } from '../utils/sectionPages'
 import { useNavigationSelectionStore } from '../stores/navigationSelectionStore'
+import { showNotice } from '../stores/noticeStore'
+
+const LOAD_FAILED_MESSAGE = "Couldn't open that page. Check your connection and try again."
 
 const sameNavigationTarget = (a, b) =>
   Boolean(a && b) &&
@@ -35,7 +38,6 @@ export const useNavigation = ({
   editorReady = true,
   flushSaveForPage,
   setDeepLinkFocusGuard,
-  setMessage,
 }) => {
   const activeNotebookId = useNavigationSelectionStore((state) => state.activeNotebookId)
   const activeSectionId = useNavigationSelectionStore((state) => state.activeSectionId)
@@ -148,11 +150,18 @@ export const useNavigation = ({
       const version = ++navVersionRef.current
       const resolved = await resolveNavHierarchy(parsed)
       if (navVersionRef.current !== version) return
+      if (resolved?.loadFailed) {
+        // Stay on the current page. Tapping the link again retries.
+        clearPendingTarget()
+        showNotice(LOAD_FAILED_MESSAGE)
+        setInitialNavReady(true)
+        return
+      }
       if (!resolved?.notebookId) {
         const fallback = pickNavFallback(parsed)
         clearPendingTarget()
         if (fallback) {
-          setMessage?.('That page no longer exists.')
+          showNotice('That page no longer exists.')
           // Rewrite the URL to the fallback (replace) so the address bar isn't
           // left on a dead id and browser-back won't re-trigger it.
           queueResolvedTarget(fallback, { hashMode: 'replace' })
@@ -165,7 +174,7 @@ export const useNavigation = ({
 
       queueResolvedTarget(resolved)
     },
-    [clearPendingTarget, queueResolvedTarget, setDeepLinkFocusGuard, pickNavFallback, setMessage],
+    [clearPendingTarget, queueResolvedTarget, setDeepLinkFocusGuard, pickNavFallback],
   )
 
   const selectNavigationTarget = useCallback(
@@ -248,6 +257,11 @@ export const useNavigation = ({
       const version = ++navVersionRef.current
       const resolved = await resolveNavHierarchy(initialTarget)
       if (cancelled || navVersionRef.current !== version) return
+      if (resolved?.loadFailed && initialTarget.notebookId) {
+        // Couldn't check, but the saved place already names the whole path.
+        queueResolvedTarget(initialTarget)
+        return
+      }
       if (!resolved?.notebookId) {
         setInitialNavReady(true)
         return
@@ -277,13 +291,20 @@ export const useNavigation = ({
 
     if (status.type === 'wait') return
 
+    if (status.type === 'loadFailed') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- give up on a target whose page list failed to load
+      clearPendingTarget()
+      setInitialNavReady(true)
+      showNotice(LOAD_FAILED_MESSAGE)
+      return
+    }
+
     if (status.type === 'missing') {
       const fallback = pickNavFallback(pendingTarget)
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- transition nav state when the resolved target is missing
       clearPendingTarget()
       setInitialNavReady(true)
       if (fallback) {
-        setMessage?.('That page no longer exists.')
+        showNotice('That page no longer exists.')
         queueResolvedTarget(fallback, { hashMode: 'replace' })
       }
       return
@@ -333,7 +354,6 @@ export const useNavigation = ({
     clearPendingTargetAfterDeepLinkScroll,
     pickNavFallback,
     queueResolvedTarget,
-    setMessage,
   ])
 
   useEffect(() => {

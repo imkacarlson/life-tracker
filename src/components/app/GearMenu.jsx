@@ -1,53 +1,36 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
+import Popover from '../ui/Popover'
 
 function GearMenu({ settingsActive = false, onOpenSettings, onSignOut }) {
-  const [open, setOpen] = useState(false)
-  const wrapRef = useRef(null)
-
-  useEffect(() => {
-    if (!open) return undefined
-
-    const handlePointerDown = (event) => {
-      if (!wrapRef.current?.contains(event.target)) {
-        setOpen(false)
-      }
-    }
-
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-      }
-    }
-
-    document.addEventListener('mousedown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown)
-
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [open])
+  const [anchor, setAnchor] = useState(null)
+  const close = () => setAnchor(null)
 
   return (
-    <div ref={wrapRef} className="gear-menu-wrap">
+    <>
       <button
         type="button"
         className={`ghost gear-menu-button ${settingsActive ? 'active' : ''}`}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={Boolean(anchor)}
         aria-label="Open account and settings menu"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={(event) => setAnchor(event.currentTarget)}
       >
         <GearIcon />
       </button>
-      {open ? (
-        <div className="gear-menu-panel" role="menu" aria-label="Account and settings">
+      {anchor ? (
+        <Popover
+          anchor={anchor}
+          onClose={close}
+          className="menu"
+          role="menu"
+          ariaLabel="Account and settings"
+        >
           <button
             type="button"
-            className="gear-menu-item"
+            className="menu-item"
             role="menuitem"
             onClick={() => {
-              setOpen(false)
+              close()
               onOpenSettings?.()
             }}
           >
@@ -55,18 +38,18 @@ function GearMenu({ settingsActive = false, onOpenSettings, onSignOut }) {
           </button>
           <button
             type="button"
-            className="gear-menu-item"
+            className="menu-item"
             role="menuitem"
             onClick={() => {
-              setOpen(false)
+              close()
               onSignOut?.()
             }}
           >
             Sign out
           </button>
-        </div>
+        </Popover>
       ) : null}
-    </div>
+    </>
   )
 }
 

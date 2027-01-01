@@ -49,6 +49,17 @@
   --duration-short: 150ms;
   --duration-medium: 300ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* The only shadow: it marks things that float above the page. */
+  --shadow-float: 0 4px 16px rgba(28, 25, 23, 0.14);
+}
+
+/* Browsers give form controls their own font unless told otherwise. */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
 }
 
 body {
@@ -66,16 +77,15 @@ h1 {
 
 h2 {
   margin: 0 0 1rem;
-  font-size: 1.1rem;
+  font-size: 1.125rem;
   font-family: var(--font-display);
 }
 
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   padding: 1.5rem;
-  box-shadow: 0 12px 30px rgba(28, 25, 23, 0.08);
 }
 
 .form {
@@ -89,17 +99,21 @@ h2 {
   flex-direction: column;
   gap: 0.4rem;
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
 }
 
-input {
+input,
+select {
   padding: 0.6rem 0.75rem;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
   font-size: 1rem;
 }
 
-input:focus {
+input:focus,
+select:focus {
   outline: 2px solid var(--accent);
   border-color: transparent;
 }
@@ -110,9 +124,21 @@ button {
   background: var(--accent);
   color: var(--surface);
   padding: 0.6rem 1rem;
-  font-size: 0.95rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: background var(--duration-micro) var(--ease-out);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 1px;
+}
+
+button.danger {
+  background: var(--error);
 }
 
 button:disabled {
@@ -129,8 +155,13 @@ button:disabled {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text-secondary);
-  padding: 0.35rem 0.6rem;
-  font-size: 0.75rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.8125rem;
+}
+
+.ghost:hover:not(:disabled) {
+  background: var(--surface-raised);
+  color: var(--text);
 }
 
 .actions {
@@ -143,11 +174,6 @@ button:disabled {
   color: var(--error);
 }
 
-.message-inline {
-  color: var(--error);
-  font-size: 0.85rem;
-}
-
 .subtle {
   color: var(--text-secondary);
   font-size: 0.9rem;
@@ -156,4 +182,15 @@ button:disabled {
 
 .file-input {
   display: none;
+}
+
+/* Still usable by code, but takes no space and can't be seen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  pointer-events: none;
 }

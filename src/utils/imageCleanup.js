@@ -73,24 +73,6 @@ export const deleteImagesFromStorage = async (candidatePaths) => {
 }
 
 /**
- * Compare old and new page content, returning storage paths that were removed.
- * Wrapped in try-catch so a malformed document never breaks the save pipeline.
- */
-export const findRemovedImagePaths = (oldContent, newContent) => {
-  try {
-    const oldPaths = new Set()
-    const newPaths = new Set()
-    collectStoragePaths(oldContent, oldPaths)
-    collectStoragePaths(newContent, newPaths)
-    if (oldPaths.size === 0) return []
-    return [...oldPaths].filter((p) => !newPaths.has(p))
-  } catch (err) {
-    console.warn('Image diff failed (non-blocking):', err)
-    return []
-  }
-}
-
-/**
  * Collect all image storage paths from an array of page rows.
  * Wrapped in try-catch so a malformed page never breaks deletion.
  */

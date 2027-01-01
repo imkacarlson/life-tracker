@@ -1,33 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useEditorState } from '@tiptap/react'
 import { useKeepCursorVisible } from '../../hooks/useKeepCursorVisible'
 import { useEditorUIStore } from '../../stores/editorUIStore'
+import { isKeyboardShown } from '../../utils/keyboardShown'
 import FindBar from './FindBar'
-import ToolButton from './ToolButton'
 import { ToolbarContext } from './toolbar/ToolbarContext'
-import ToolbarGroup from './toolbar/ToolbarGroup'
-import { CORE_GROUPS, EXTRA_GROUPS } from './toolbar/toolRegistry'
+import PhoneToolbar from './toolbar/PhoneToolbar'
+import DesktopToolbar from './toolbar/DesktopToolbar'
 import { selectToolbarEditorState } from './toolbar/toolbarEditorState'
 import { useFindBar } from './toolbar/useFindBar'
-import { useAiSearch } from './toolbar/useAiSearch'
 
 function Toolbar({
   editor,
   controlsDisabled,
-  hasEditorTarget,
   isTouchOnly,
+  isPhoneLayout,
   toolbarRef,
   editorPanelRef,
   onImageUpload,
   onAiDailyGenerate,
   showAiDaily,
   title,
-  toolbarDeepLinkHash,
-  isCurrentDailySourcePage,
-  dailySourceSaving,
-  onSetDailySourcePage,
-  handleSetDailySourceFromToolbar,
-  contextMenuItems,
+  pageActions,
+  tableActions,
 }) {
   // Keep button affordances fresh without re-rendering every tool for ordinary
   // typing transactions that leave the visible toolbar state unchanged.
@@ -37,57 +32,17 @@ function Toolbar({
   })
 
   const toolbarExpanded = useEditorUIStore((s) => s.toolbarExpanded)
-  const setToolbarExpanded = useEditorUIStore((s) => s.setToolbarExpanded)
   const findOpen = useEditorUIStore((s) => s.findOpen)
   const findQuery = useEditorUIStore((s) => s.findQuery)
   const findStatus = useEditorUIStore((s) => s.findStatus)
-  const aiSearchMode = useEditorUIStore((s) => s.aiSearchMode)
-  const aiSearchLoading = useEditorUIStore((s) => s.aiSearchLoading)
-  const setAiSearchMode = useEditorUIStore((s) => s.setAiSearchMode)
 
   const findInputRef = useRef(null)
 
   const { openFind, closeFind, handleFindQueryChange, handleFindNext, handleFindPrev } =
-    useFindBar({ editor, hasEditorTarget, controlsDisabled, findInputRef })
-
-  const { scheduleAiSearch, cancelAiSearch } = useAiSearch({ editor })
-
-  // On query change: always give instant literal feedback (handleFindQueryChange
-  // updates the store + literal highlights). In AI mode, additionally schedule
-  // the debounced semantic search, which replaces the literal matches on settle.
-  const onFindQueryChange = useCallback(
-    (value) => {
-      handleFindQueryChange(value)
-      if (aiSearchMode) {
-        scheduleAiSearch(value)
-      } else {
-        cancelAiSearch()
-      }
-    },
-    [handleFindQueryChange, aiSearchMode, scheduleAiSearch, cancelAiSearch],
-  )
-
-  // Toggling AI mode is one tap. Off = cancel any pending/in-flight request and
-  // immediately revert to literal find for the current query (zero AI calls).
-  const handleToggleAiMode = useCallback(() => {
-    const next = !aiSearchMode
-    setAiSearchMode(next)
-    if (next) {
-      if (findQuery) scheduleAiSearch(findQuery)
-    } else {
-      cancelAiSearch()
-      editor?.commands?.setFindQuery?.(findQuery)
-    }
-  }, [aiSearchMode, setAiSearchMode, findQuery, scheduleAiSearch, cancelAiSearch, editor])
-
-  // Closing the bar must also stop any pending/in-flight AI request.
-  const handleCloseFind = useCallback(() => {
-    cancelAiSearch()
-    closeFind()
-  }, [cancelAiSearch, closeFind])
+    useFindBar({ editor, controlsDisabled, findInputRef })
 
   useEffect(() => {
-    if (!hasEditorTarget || controlsDisabled) return undefined
+    if (controlsDisabled) return undefined
     const handleKeyDown = (event) => {
       if (event.key?.toLowerCase() !== 'f') return
       if (!event.ctrlKey && !event.metaKey) return
@@ -96,14 +51,14 @@ function Toolbar({
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [controlsDisabled, hasEditorTarget, openFind])
+  }, [controlsDisabled, openFind])
 
-  // Mobile cursor visibility when the toolbar lifts.
-  useKeepCursorVisible({ enabled: isTouchOnly, editor, toolbarExpanded, toolbarRef, editorPanelRef })
+  // Keep the cursor in view when the phone tray opens over it.
+  useKeepCursorVisible({ enabled: isPhoneLayout, editor, toolbarExpanded, toolbarRef, editorPanelRef })
 
-  // Publish toolbar height as CSS custom property for mobile padding offsets.
+  // Publish the phone toolbar's height so CSS can keep things clear of it.
   useEffect(() => {
-    if (!isTouchOnly || !toolbarRef?.current) return undefined
+    if (!isPhoneLayout || !toolbarRef?.current) return undefined
     const el = toolbarRef.current
     const publishHeight = () => {
       const height = Math.ceil(el.getBoundingClientRect().height)
@@ -119,78 +74,63 @@ function Toolbar({
       ro.disconnect()
       document.documentElement.style.removeProperty('--toolbar-height')
     }
-  }, [isTouchOnly, toolbarRef])
+  }, [isPhoneLayout, toolbarRef])
 
   const ctxValue = useMemo(
     () => ({
       isTouchOnly,
-      hasEditorTarget,
+      isPhoneLayout,
       controlsDisabled,
       editorPanelRef,
       title,
       onImageUpload,
       onAiDailyGenerate,
       showAiDaily,
-      toolbarDeepLinkHash,
-      isCurrentDailySourcePage,
-      dailySourceSaving,
-      onSetDailySourcePage,
-      handleSetDailySourceFromToolbar,
-      contextMenuItems,
+      pageActions,
+      tableActions,
       openFind,
     }),
     [
-      isTouchOnly, hasEditorTarget, controlsDisabled, editorPanelRef, title,
+      isTouchOnly, isPhoneLayout, controlsDisabled, editorPanelRef, title,
       onImageUpload, onAiDailyGenerate, showAiDaily,
-      toolbarDeepLinkHash, isCurrentDailySourcePage, dailySourceSaving,
-      onSetDailySourcePage, handleSetDailySourceFromToolbar, contextMenuItems,
-      openFind,
+      pageActions, tableActions, openFind,
     ],
   )
+
+  // Pressing a greyed-out button or a gap must not take the cursor out of the
+  // page, which on a phone also hides the keyboard.
+  const keepCursorInPage = (event) => {
+    if (event.target.closest('input')) return
+    if (!isTouchOnly || isKeyboardShown()) event.preventDefault()
+  }
+
+  const findBar = findOpen ? (
+    <FindBar
+      inputRef={findInputRef}
+      findQuery={findQuery}
+      findStatus={findStatus}
+      onFindQueryChange={handleFindQueryChange}
+      onFindPrev={handleFindPrev}
+      onFindNext={handleFindNext}
+      onClose={closeFind}
+    />
+  ) : null
 
   return (
     <ToolbarContext.Provider value={ctxValue}>
       <div
         ref={toolbarRef}
-        className={`toolbar${controlsDisabled ? ' disabled' : ''}${isTouchOnly && !toolbarExpanded ? ' toolbar-collapsed' : ''}`}
-        data-expanded={!isTouchOnly || toolbarExpanded ? 'true' : 'false'}
+        className={`toolbar${isPhoneLayout ? ' toolbar-phone' : ''}${controlsDisabled ? ' disabled' : ''}`}
+        onMouseDown={keepCursorInPage}
       >
-        <div className="toolbar-core">
-          {CORE_GROUPS.map((group) => (
-            <ToolbarGroup key={group.id} group={group} editor={editor} />
-          ))}
-          {isTouchOnly && (
-            <ToolButton
-              isTouchOnly={isTouchOnly}
-              className="toolbar-expand-toggle"
-              onActivate={() => setToolbarExpanded((prev) => !prev)}
-              ariaLabel={toolbarExpanded ? 'Collapse toolbar' : 'Expand toolbar'}
-              testId="toolbar-expand-toggle"
-            >
-              {toolbarExpanded ? '▴' : '▾'}
-            </ToolButton>
-          )}
-        </div>
-
-        <div className="toolbar-extra">
-          {EXTRA_GROUPS.map((group) => (
-            <ToolbarGroup key={group.id} group={group} editor={editor} />
-          ))}
-        </div>
-
-        {findOpen && hasEditorTarget && (
-          <FindBar
-            inputRef={findInputRef}
-            findQuery={findQuery}
-            findStatus={findStatus}
-            aiSearchMode={aiSearchMode}
-            aiSearchLoading={aiSearchLoading}
-            onToggleAiMode={handleToggleAiMode}
-            onFindQueryChange={onFindQueryChange}
-            onFindPrev={handleFindPrev}
-            onFindNext={handleFindNext}
-            onClose={handleCloseFind}
-          />
+        {isPhoneLayout ? (
+          // There is no room for both, so Find takes the toolbar's place.
+          findBar ?? <PhoneToolbar editor={editor} />
+        ) : (
+          <>
+            <DesktopToolbar editor={editor} />
+            {findBar}
+          </>
         )}
       </div>
     </ToolbarContext.Provider>

@@ -6,6 +6,11 @@ import {
   computeSessionKey,
 } from '../utils/editorSessionHelpers'
 
+// When you switch to a page that isn't loaded yet, the page you were on stays up
+// this long before the loading placeholder takes over. Most pages arrive sooner,
+// so the switch is one clean swap instead of a flash.
+const LOADING_DELAY_MS = 150
+
 /**
  * Manages the editor session lifecycle using Notesnook's pattern:
  * pre-load content before the editor mounts, gate on a 'ready' status,
@@ -43,6 +48,10 @@ export function useEditorSession({
   // Track page switches so we always re-hydrate when returning to a previously visited
   // page whose content is already in the cache (same key, but content changed since last visit).
   const lastActivePageIdRef = useRef(activePageId)
+  const sessionStatusRef = useRef(session.status)
+  useEffect(() => {
+    sessionStatusRef.current = session.status
+  }, [session.status])
 
   const bumpSessionNonce = useCallback(() => {
     setNonce((n) => n + 1)
@@ -76,19 +85,25 @@ export function useEditorSession({
     }
 
     if (syncStatus === 'loading') {
-      setSession((prev) =>
-        prev.status === 'loading' && prev.id === sessionKey
-          ? prev
-          : {
-              id: sessionKey,
-              pageId: activePageId,
-              mode,
-              title: '',
-              content: null,
-              status: 'loading',
-            },
-      )
-      return
+      const showLoading = () =>
+        setSession((prev) =>
+          prev.status === 'loading' && prev.id === sessionKey
+            ? prev
+            : {
+                id: sessionKey,
+                pageId: activePageId,
+                mode,
+                title: '',
+                content: null,
+                status: 'loading',
+              },
+        )
+      if (sessionStatusRef.current !== 'ready') {
+        showLoading()
+        return
+      }
+      const timer = window.setTimeout(showLoading, LOADING_DELAY_MS)
+      return () => window.clearTimeout(timer)
     }
 
     // syncStatus === 'pending-hydration'

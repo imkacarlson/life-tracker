@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useRef } from 'react'
-import { DndContext, DragOverlay, closestCenter } from '@dnd-kit/core'
+import { useRef, useState } from 'react'
+import { DndContext, DragOverlay } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import SortableTreeRow from './SortableTreeRow'
-import { SECTION_PAGE_STATUS, getSectionPageEntry } from '../../utils/sectionPages'
-import { useLocalStorageState } from '../../hooks/useLocalStorageState'
-import { useSidebarDnd } from '../../hooks/useSidebarDnd'
+import { getSectionPageEntry } from '../../utils/sectionPages'
 import { listVisiblePages } from '../../utils/pageRangeSelection'
+import { useExpandedIds } from '../../hooks/useExpandedIds'
+import { useSidebarDnd } from '../../hooks/useSidebarDnd'
 import { usePageMultiSelect } from './hooks/usePageMultiSelect'
+import { useRevealActiveRow } from './hooks/useRevealActiveRow'
+import PageList from './tree/PageList'
+import SortableBranch from './tree/SortableBranch'
+import TreeNode from './tree/TreeNode'
+
+const NOTHING_TAPPED = { notebookId: null, sectionId: null }
+const DROP_ANIMATION = { duration: 150, easing: 'ease-out' }
 
 function NavigationTree({
   className = '',
@@ -29,21 +35,15 @@ function NavigationTree({
   onCreateNotebook,
   onCreateSection,
   onCreatePage,
+  onDeletePages,
   onReorderNotebooks,
   onReorderSections,
   onReorderPages,
   onOpenContextMenu,
   onLoadSectionPages,
 }) {
-  const {
-    sensors,
-    activeItem,
-    onDragStart,
-    onDragOver,
-    onDragEnd,
-    onDragCancel,
-    onKeyboardMove,
-  } = useSidebarDnd({
+  const scrollRef = useRef(null)
+  const { draggedItem, moveByOne, contextProps } = useSidebarDnd({
     notebooks,
     sections,
     sectionPageCache,
@@ -51,26 +51,21 @@ function NavigationTree({
     onReorderSections,
     onReorderPages,
   })
-  const [expandedNotebooksRaw, setExpandedNotebooks] = useLocalStorageState(
+  const openNotebooks = useExpandedIds(
     `nav-tree-expanded:notebooks:${userId ?? 'anon'}`,
-    activeNotebookId ? [activeNotebookId] : [],
+    activeNotebookId,
+    notebooks,
   )
-  const [expandedSectionsRaw, setExpandedSections] = useLocalStorageState(
+  const openSections = useExpandedIds(
     `nav-tree-expanded:sections:${userId ?? 'anon'}`,
-    activeSectionId ? [activeSectionId] : [],
+    activeSectionId,
+    sectionsLoaded ? sections : null,
   )
-  // Convert arrays (from JSON storage) to Sets for O(1) lookups
-  const expandedNotebooks = expandedNotebooksRaw instanceof Set
-    ? expandedNotebooksRaw
-    : new Set(Array.isArray(expandedNotebooksRaw) ? expandedNotebooksRaw : [])
-  const expandedSections = expandedSectionsRaw instanceof Set
-    ? expandedSectionsRaw
-    : new Set(Array.isArray(expandedSectionsRaw) ? expandedSectionsRaw : [])
   const visiblePages = listVisiblePages({
     notebooks,
     sections,
-    expandedNotebooks,
-    expandedSections,
+    expandedNotebooks: openNotebooks.expandedIds,
+    expandedSections: openSections.expandedIds,
     sectionPageCache,
   })
   const { selectedPages, isPageSelected, selectRangeTo, clearPageSelection } = usePageMultiSelect({
@@ -78,115 +73,65 @@ function NavigationTree({
     activePageId,
     escapeDisabled: contextMenuOpen,
   })
-  const activeNotebook = notebooks.find((notebook) => notebook.id === activeNotebookId) ?? null
-  const treeClassName = ['nav-tree-container', className].filter(Boolean).join(' ')
-  const navScrollRef = useRef(null)
+  useRevealActiveRow({
+    containerRef: scrollRef,
+    activeKey: `${activeNotebookId}/${activeSectionId}/${activePageId}`,
+    paused: Boolean(draggedItem) || (isMobileViewport && !mobileSidebarOpen),
+    isDrawer: isMobileViewport,
+  })
 
-  // Auto-reveal the active item: scroll the highlighted (most specific) row into
-  // view inside the tree's own scroll container when the active id changes (deep
-  // links, browser back, boot restore, post-delete). `block: 'nearest'` keeps it
-  // from scrolling the page body / shifting the editor.
-  useEffect(() => {
-    // Don't scroll mid-drag — it would fight the @dnd-kit transform.
-    if (activeItem) return undefined
-    // On mobile the sidebar is an off-canvas drawer; scrolling while it's hidden
-    // is a no-op or janky, so wait until it's open and past the slide-in.
-    if (isMobileViewport && !mobileSidebarOpen) return undefined
-    const container = navScrollRef.current
-    if (!container) return undefined
+  // On a phone, tapping a notebook or section only opens its list, so the "new"
+  // buttons follow what you last tapped. Closing the drawer starts over.
+  const [tapped, setTapped] = useState(NOTHING_TAPPED)
+  const [wasDrawerOpen, setWasDrawerOpen] = useState(mobileSidebarOpen)
+  if (wasDrawerOpen !== mobileSidebarOpen) {
+    setWasDrawerOpen(mobileSidebarOpen)
+    setTapped(NOTHING_TAPPED)
+  }
+  const findById = (items, id) => items.find((item) => item.id === id)
+  const newSectionNotebook =
+    findById(notebooks, tapped.notebookId) ?? findById(notebooks, activeNotebookId)
+  const newPageSection = findById(sections, tapped.sectionId) ?? findById(sections, activeSectionId)
 
-    const reveal = () => {
-      const activeNodes = container.querySelectorAll('.tree-node.active')
-      const target = activeNodes[activeNodes.length - 1]
-      if (target && typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ block: 'nearest' })
-      }
+  const toggleNotebook = (notebookId, open) => {
+    if (open) openNotebooks.expand(notebookId)
+    else openNotebooks.collapse(notebookId)
+  }
+
+  const toggleSection = (sectionId, open) => {
+    if (!open) {
+      openSections.collapse(sectionId)
+      return
     }
+    openSections.expand(sectionId)
+    onLoadSectionPages(sectionId)
+  }
 
-    let rafId = null
-    const delay = isMobileViewport ? 320 : 0
-    const timer = setTimeout(() => {
-      rafId = requestAnimationFrame(reveal)
-    }, delay)
-    return () => {
-      clearTimeout(timer)
-      if (rafId) cancelAnimationFrame(rafId)
+  // On a phone the drawer stays open and a notebook or section just opens or
+  // closes its list. Only tapping a page goes anywhere.
+  const handleOpenNotebook = (notebook) => {
+    clearPageSelection()
+    if (isMobileViewport) {
+      setTapped({ notebookId: notebook.id, sectionId: null })
+      toggleNotebook(notebook.id, !openNotebooks.expandedIds.has(notebook.id))
+      return
     }
-  }, [activeNotebookId, activeSectionId, activePageId, activeItem, isMobileViewport, mobileSidebarOpen])
-
-  // Prune persisted expansion state when notebooks/sections are deleted so stale
-  // ids don't accumulate in localStorage.
-  useEffect(() => {
-    const validIds = new Set(notebooks.map((n) => n.id))
-    setExpandedNotebooks((prev) => {
-      const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-      const next = [...prevSet].filter((id) => validIds.has(id))
-      return next.length === prevSet.size ? prev : next
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- setter is stable; prune only when notebook set changes
-  }, [notebooks])
-
-  useEffect(() => {
-    // During boot, `sections` is temporarily empty while its query is in
-    // flight. Pruning then would erase valid expansion state before the full
-    // section set arrives, which is especially visible on slower mobile loads.
-    if (!sectionsLoaded) return
-    const validIds = new Set(sections.map((s) => s.id))
-    setExpandedSections((prev) => {
-      const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-      const next = [...prevSet].filter((id) => validIds.has(id))
-      return next.length === prevSet.size ? prev : next
-    })
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- setter is stable; prune when section data becomes ready or changes
-  }, [sections, sectionsLoaded])
-
-  const toggleNotebook = (id) => {
-    setExpandedNotebooks((prev) => {
-      const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-      const next = new Set(prevSet)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return [...next]
-    })
+    toggleNotebook(notebook.id, true)
+    onSelectNotebook({ notebookId: notebook.id })
   }
 
-  const toggleSection = (id) => {
-    setExpandedSections((prev) => {
-      const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-      const next = new Set(prevSet)
-      if (next.has(id)) {
-        next.delete(id)
-      } else {
-        next.add(id)
-        onLoadSectionPages?.(id)
-      }
-      return [...next]
-    })
-  }
-
-  const handleSelectNotebook = (id) => {
+  const handleOpenSection = (section) => {
     clearPageSelection()
-    setExpandedNotebooks((prev) => {
-      const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-      return [...new Set(prevSet).add(id)]
-    })
-    onSelectNotebook?.(id)
+    if (isMobileViewport) {
+      setTapped({ notebookId: section.notebook_id, sectionId: section.id })
+      toggleSection(section.id, !openSections.expandedIds.has(section.id))
+      return
+    }
+    toggleSection(section.id, true)
+    onSelectSection({ notebookId: section.notebook_id, sectionId: section.id })
   }
 
-  const handleSelectSection = (section) => {
-    clearPageSelection()
-    setExpandedSections((prev) => {
-      const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-      return [...new Set(prevSet).add(section.id)]
-    })
-    onLoadSectionPages?.(section.id)
-    onSelectSection?.({
-      notebookId: section.notebook_id,
-      sectionId: section.id,
-    })
-  }
-
-  const handlePageClick = (event, section, page) => {
+  const handleOpenPage = (section) => (event, page) => {
     if (event.shiftKey) {
       // Take focus out of the editor so the next keystroke can't edit the note.
       event.currentTarget.focus({ preventScroll: true })
@@ -194,326 +139,168 @@ function NavigationTree({
       return
     }
     clearPageSelection()
-    onSelectPage?.({
-      notebookId: section.notebook_id,
-      sectionId: section.id,
-      pageId: page.id,
-    })
+    onSelectPage({ notebookId: section.notebook_id, sectionId: section.id, pageId: page.id })
   }
 
-  // Without this, Shift+click stretches the browser's text selection.
-  const handlePageMouseDown = (event) => {
-    if (event.shiftKey) event.preventDefault()
-  }
+  const isInSelection = (page) => selectedPages.length > 1 && isPageSelected(page.id)
 
-  // Auto-expand when active IDs change from parent (deep links, URL navigation)
-  useEffect(() => {
-    if (activeNotebookId) {
-      setExpandedNotebooks((prev) => {
-        const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-        if (prevSet.has(activeNotebookId)) return prev
-        return [...new Set(prevSet).add(activeNotebookId)]
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally fires only when activeNotebookId changes; setter is stable
-  }, [activeNotebookId])
-
-  useEffect(() => {
-    if (activeSectionId) {
-      setExpandedSections((prev) => {
-        const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
-        if (prevSet.has(activeSectionId)) return prev
-        return [...new Set(prevSet).add(activeSectionId)]
-      })
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally fires only when activeSectionId changes; setter is stable
-  }, [activeSectionId])
-
-  const handleOpenContextMenu = (type, item) => (event) => {
+  const handlePageKeyDown = (event, page) => {
+    if (event.key !== 'Delete') return
     event.preventDefault()
-    event.stopPropagation()
-    if (type === 'page' && selectedPages.length > 1 && isPageSelected(item.id)) {
-      onOpenContextMenu?.(event, 'pages', selectedPages)
+    onDeletePages(isInSelection(page) ? selectedPages : [page])
+  }
+
+  const handleMenu = (event, type, item) => {
+    if (type === 'page' && isInSelection(item)) {
+      onOpenContextMenu(event, 'pages', selectedPages)
       return
     }
     // Right-clicking outside the selection acts on that one item, as in OneNote.
     clearPageSelection()
-    onOpenContextMenu?.(event, type, item)
+    onOpenContextMenu(event, type, item)
   }
 
-  const longPressTimerRef = useRef(null)
+  const renderSection = (section) => {
+    const expanded = openSections.expandedIds.has(section.id)
+    return (
+      <SortableBranch
+        key={section.id}
+        item={{ type: 'section', parentId: section.notebook_id, id: section.id, label: section.title }}
+        onMoveByOne={moveByOne}
+        row={
+          <TreeNode
+            type="section"
+            label={section.title}
+            active={section.id === activeSectionId}
+            expanded={expanded}
+            onToggle={(open) => toggleSection(section.id, open)}
+            onOpen={() => handleOpenSection(section)}
+            onMenu={(event) => handleMenu(event, 'section', section)}
+            icon={
+              <span
+                className="tree-section-color"
+                style={{ backgroundColor: section.color || '#F5F5F4' }}
+                aria-hidden="true"
+              />
+            }
+          />
+        }
+      >
+        {expanded ? (
+          <div className="tree-children tree-children-pages" role="group">
+            <PageList
+              sectionId={section.id}
+              pageList={getSectionPageEntry(sectionPageCache, section.id)}
+              loading={loading && section.id === activeSectionId}
+              activePageId={activePageId}
+              compactBadges={compactBadges}
+              isPageSelected={isPageSelected}
+              onOpenPage={handleOpenPage(section)}
+              onMenu={handleMenu}
+              onPageKeyDown={handlePageKeyDown}
+              onMoveByOne={moveByOne}
+            />
+          </div>
+        ) : null}
+      </SortableBranch>
+    )
+  }
 
-  const handleTouchStart = useCallback(
-    (type, item) => (event) => {
-      const touch = event.touches[0]
-      if (!touch) return
-      const x = touch.clientX
-      const y = touch.clientY
-      longPressTimerRef.current = setTimeout(() => {
-        longPressTimerRef.current = null
-        onOpenContextMenu?.({ preventDefault() {}, clientX: x, clientY: y }, type, item)
-      }, 500)
-    },
-    [onOpenContextMenu],
-  )
-
-  const cancelLongPress = useCallback(() => {
-    if (longPressTimerRef.current != null) {
-      clearTimeout(longPressTimerRef.current)
-      longPressTimerRef.current = null
-    }
-  }, [])
+  const renderNotebook = (notebook) => {
+    const expanded = openNotebooks.expandedIds.has(notebook.id)
+    const notebookSections = sections.filter((section) => section.notebook_id === notebook.id)
+    return (
+      <SortableBranch
+        key={notebook.id}
+        item={{ type: 'notebook', parentId: null, id: notebook.id, label: notebook.title }}
+        onMoveByOne={moveByOne}
+        row={
+          <TreeNode
+            type="notebook"
+            label={notebook.title}
+            active={notebook.id === activeNotebookId}
+            expanded={expanded}
+            onToggle={(open) => toggleNotebook(notebook.id, open)}
+            onOpen={() => handleOpenNotebook(notebook)}
+            onMenu={(event) => handleMenu(event, 'notebook', notebook)}
+          />
+        }
+      >
+        {expanded ? (
+          <div className="tree-children tree-children-sections" role="group">
+            {sectionsLoaded && notebookSections.length === 0 ? (
+              <p className="subtle tree-empty">No sections yet.</p>
+            ) : null}
+            <SortableContext
+              items={notebookSections.map((section) => section.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              {notebookSections.map(renderSection)}
+            </SortableContext>
+          </div>
+        ) : null}
+      </SortableBranch>
+    )
+  }
 
   return (
-    <aside className={treeClassName}>
+    <aside className={`nav-tree-container ${className}`}>
       <div className="nav-tree">
         <div className="nav-tree-header">
-          <div>
-            <p className="nav-tree-kicker">Workspace</p>
-            <h2>Navigation</h2>
-          </div>
+          <h2>Notebooks</h2>
           <button type="button" className="ghost tree-add-button" onClick={onCreateNotebook}>
             + Notebook
           </button>
         </div>
 
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragStart={onDragStart}
-          onDragOver={onDragOver}
-          onDragEnd={onDragEnd}
-          onDragCancel={onDragCancel}
-        >
-          <div ref={navScrollRef} className="nav-tree-scroll" role="tree" aria-multiselectable="true" aria-label="Notebook navigation">
+        <DndContext {...contextProps}>
+          <div
+            ref={scrollRef}
+            className="nav-tree-scroll"
+            role="tree"
+            aria-multiselectable="true"
+            aria-label="Notebook navigation"
+          >
             <SortableContext
               items={notebooks.map((notebook) => notebook.id)}
               strategy={verticalListSortingStrategy}
             >
-              {notebooks.map((notebook) => {
-                const notebookActive = notebook.id === activeNotebookId
-                const notebookExpanded = expandedNotebooks.has(notebook.id)
-                const notebookSections = sections.filter((s) => s.notebook_id === notebook.id)
-
-                return (
-                  <div key={notebook.id} className="tree-branch">
-                    <SortableTreeRow
-                      id={notebook.id}
-                      data={{ type: 'notebook', parentId: null, label: notebook.title }}
-                      handleLabel={`Reorder notebook ${notebook.title}`}
-                      onKeyboardMove={(direction) =>
-                        onKeyboardMove(notebook.id, { type: 'notebook', parentId: null }, direction)
-                      }
-                    >
-                      <button
-                        type="button"
-                        role="treeitem"
-                        aria-expanded={notebookExpanded}
-                        aria-current={notebookActive ? 'page' : undefined}
-                        className={`tree-node tree-node-notebook ${notebookActive ? 'active' : ''}`}
-                        onClick={() => handleSelectNotebook(notebook.id)}
-                        onContextMenu={handleOpenContextMenu('notebook', notebook)}
-                        onTouchStart={handleTouchStart('notebook', notebook)}
-                        onTouchEnd={cancelLongPress}
-                        onTouchMove={cancelLongPress}
-                      >
-                        <span
-                          className={`tree-chevron ${notebookExpanded ? 'expanded' : ''}`}
-                          onClick={(e) => { e.stopPropagation(); toggleNotebook(notebook.id) }}
-                          role="button"
-                          aria-label={notebookExpanded ? 'Collapse notebook' : 'Expand notebook'}
-                        >
-                          <ChevronIcon />
-                        </span>
-                        <span className="tree-label sidebar-title">{notebook.title}</span>
-                      </button>
-                    </SortableTreeRow>
-
-                    {notebookExpanded ? (
-                      <div className="tree-children tree-children-sections" role="group">
-                        {notebookSections.length === 0 ? (
-                          <p className="subtle tree-empty">No sections yet.</p>
-                        ) : (
-                          <SortableContext
-                            items={notebookSections.map((section) => section.id)}
-                            strategy={verticalListSortingStrategy}
-                          >
-                            {notebookSections.map((section) => {
-                              const sectionActive = section.id === activeSectionId
-                              const sectionExpanded = expandedSections.has(section.id)
-                              const sectionPageEntry = getSectionPageEntry(sectionPageCache, section.id)
-                              const sectionPages = sectionPageEntry.pages
-                              const pagesLoading =
-                                (sectionActive && loading && sectionPageEntry.status !== SECTION_PAGE_STATUS.LOADED) ||
-                                sectionPageEntry.status === SECTION_PAGE_STATUS.LOADING
-                              const showPageSkeleton = pagesLoading && sectionPages.length === 0
-                              const showEmptyPages =
-                                sectionPageEntry.status === SECTION_PAGE_STATUS.LOADED &&
-                                sectionPages.length === 0
-
-                              return (
-                                <div key={section.id} className="tree-branch">
-                                  <SortableTreeRow
-                                    id={section.id}
-                                    data={{ type: 'section', parentId: section.notebook_id, label: section.title }}
-                                    handleLabel={`Reorder section ${section.title}`}
-                                    onKeyboardMove={(direction) =>
-                                      onKeyboardMove(
-                                        section.id,
-                                        { type: 'section', parentId: section.notebook_id },
-                                        direction,
-                                      )
-                                    }
-                                  >
-                                    <button
-                                      type="button"
-                                      role="treeitem"
-                                      aria-expanded={sectionExpanded}
-                                      aria-current={sectionActive ? 'page' : undefined}
-                                      className={`tree-node tree-node-section ${sectionActive ? 'active' : ''}`}
-                                      onClick={() => handleSelectSection(section)}
-                                      onContextMenu={handleOpenContextMenu('section', section)}
-                                      onTouchStart={handleTouchStart('section', section)}
-                                      onTouchEnd={cancelLongPress}
-                                      onTouchMove={cancelLongPress}
-                                    >
-                                      <span
-                                        className={`tree-chevron ${sectionExpanded ? 'expanded' : ''}`}
-                                        onClick={(e) => { e.stopPropagation(); toggleSection(section.id) }}
-                                        role="button"
-                                        aria-label={sectionExpanded ? 'Collapse section' : 'Expand section'}
-                                      >
-                                        <ChevronIcon />
-                                      </span>
-                                      <span
-                                        className="tree-section-color"
-                                        style={{ backgroundColor: section.color || '#F5F5F4' }}
-                                        aria-hidden="true"
-                                      />
-                                      <span className="tree-label sidebar-title">{section.title}</span>
-                                    </button>
-                                  </SortableTreeRow>
-
-                                  {sectionExpanded ? (
-                                    <div className="tree-children tree-children-pages" role="group">
-                                      {showPageSkeleton ? (
-                                        <div
-                                          className="tree-page-skeleton"
-                                          role="status"
-                                          aria-label="Loading pages"
-                                        >
-                                          <span />
-                                          <span />
-                                        </div>
-                                      ) : showEmptyPages ? (
-                                        <p className="subtle tree-empty">No pages yet.</p>
-                                      ) : (
-                                        <SortableContext
-                                          items={sectionPages.map((page) => page.id)}
-                                          strategy={verticalListSortingStrategy}
-                                        >
-                                          {sectionPages.map((page) => (
-                                            <SortableTreeRow
-                                              key={page.id}
-                                              id={page.id}
-                                              className="tree-page-row"
-                                              data={{ type: 'page', parentId: section.id, label: page.title }}
-                                              handleLabel={`Reorder page ${page.title}`}
-                                              onKeyboardMove={(direction) =>
-                                                onKeyboardMove(
-                                                  page.id,
-                                                  { type: 'page', parentId: section.id },
-                                                  direction,
-                                                )
-                                              }
-                                            >
-                                              <button
-                                                type="button"
-                                                role="treeitem"
-                                                aria-current={page.id === activePageId ? 'page' : undefined}
-                                                aria-selected={isPageSelected(page.id)}
-                                                className={`tree-node tree-node-page ${
-                                                  page.id === activePageId ? 'active' : ''
-                                                } ${isPageSelected(page.id) ? 'selected' : ''}`}
-                                                onMouseDown={handlePageMouseDown}
-                                                onClick={(event) => handlePageClick(event, section, page)}
-                                                onContextMenu={handleOpenContextMenu('page', page)}
-                                                onTouchStart={handleTouchStart('page', page)}
-                                                onTouchEnd={cancelLongPress}
-                                                onTouchMove={cancelLongPress}
-                                              >
-                                                <span className="tree-page-marker" aria-hidden="true" />
-                                                <span className="tree-label sidebar-title">{page.title}</span>
-                                                {page.isDailySource ? (
-                                                  <span
-                                                    className={`tracker-page-badge ${compactBadges ? 'compact' : ''}`}
-                                                    title="Tracker page for AI Daily"
-                                                    aria-label="Tracker page for AI Daily"
-                                                  >
-                                                    {compactBadges ? 'T' : 'TRACKER'}
-                                                  </span>
-                                                ) : null}
-                                              </button>
-                                            </SortableTreeRow>
-                                          ))}
-                                        </SortableContext>
-                                      )}
-                                    </div>
-                                  ) : null}
-                                </div>
-                              )
-                            })}
-                          </SortableContext>
-                        )}
-                      </div>
-                    ) : null}
-                  </div>
-                )
-              })}
+              {notebooks.map(renderNotebook)}
             </SortableContext>
           </div>
 
-          <DragOverlay>
-            {activeItem ? (
-              <div className={`tree-drag-overlay tree-drag-overlay-${activeItem.type}`}>
-                <span className="tree-label sidebar-title">{activeItem.label}</span>
+          <DragOverlay dropAnimation={DROP_ANIMATION}>
+            {draggedItem ? (
+              <div className="tree-drag-overlay">
+                <span className="tree-label sidebar-title">{draggedItem.label}</span>
               </div>
             ) : null}
           </DragOverlay>
         </DndContext>
 
         <div className="nav-tree-footer">
-          {activeNotebook ? (
-            <button type="button" className="ghost tree-footer-button" onClick={onCreateSection}>
-              + New section
+          {newSectionNotebook ? (
+            <button
+              type="button"
+              className="ghost tree-footer-button"
+              onClick={() => onCreateSection(newSectionNotebook.id)}
+            >
+              <span className="tree-label">+ New section in {newSectionNotebook.title}</span>
             </button>
           ) : null}
           <button
             type="button"
             className="secondary tree-footer-button tree-footer-button-primary"
-            onClick={onCreatePage}
-            disabled={!activeSectionId || loading}
+            onClick={() => onCreatePage(newPageSection)}
+            disabled={!newPageSection}
           >
-            + New page
+            <span className="tree-label">
+              + New page{newPageSection ? ` in ${newPageSection.title}` : ''}
+            </span>
           </button>
         </div>
       </div>
     </aside>
-  )
-}
-
-function ChevronIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path
-        d="M7 5.75 11.75 10 7 14.25"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   )
 }
 

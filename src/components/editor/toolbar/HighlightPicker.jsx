@@ -1,24 +1,24 @@
-function HighlightPicker({ pickerRef, colors, onPick }) {
+function HighlightPicker({ colors, currentColor, onPick }) {
   return (
-    <div className="highlight-picker" ref={pickerRef}>
-      <div className="highlight-grid">
-        {colors.flatMap((row) =>
-          row.map((swatch) => (
-            <button
-              key={swatch.label}
-              type="button"
-              className="highlight-swatch"
-              style={{ backgroundColor: swatch.value }}
-              onClick={() => onPick(swatch.value)}
-              aria-label={swatch.label}
-            />
-          )),
-        )}
+    <>
+      <div className="swatch-grid highlight-grid">
+        {colors.flat().map((swatch) => (
+          <button
+            key={swatch.label}
+            type="button"
+            className={`swatch ${swatch.value === currentColor ? 'active' : ''}`}
+            aria-pressed={swatch.value === currentColor}
+            style={{ backgroundColor: swatch.value }}
+            onClick={() => onPick(swatch.value)}
+            aria-label={swatch.label}
+            title={swatch.label}
+          />
+        ))}
       </div>
-      <button type="button" className="highlight-none" onClick={() => onPick(null)}>
-        No Color
+      <button type="button" className="menu-item" onClick={() => onPick(null)}>
+        No color
       </button>
-    </div>
+    </>
   )
 }
 

@@ -18,8 +18,6 @@ import {
 } from '../_shared/authAlert.ts'
 import { OWNER_EMAIL, sendEmail } from '../_shared/resendEmail.ts'
 
-// The Playwright E2E account. Its runner sign-ins are muted (see decideAlert).
-const TEST_USER_ID = Deno.env.get('AUTH_ALERT_TEST_USER_ID') ?? ''
 const USER_TIMEZONE = Deno.env.get('USER_TIMEZONE') ?? 'America/New_York'
 const DASHBOARD_URL = 'https://supabase.com/dashboard/project/ogzpgnxmcifaqliuxxzu/auth/users'
 
@@ -109,20 +107,10 @@ Deno.serve(async (req) => {
     const deviceKnown = isSession ? await isKnown(supabase, event.user_id, 'device', device) : true
     const networkKnown = isSession ? await isKnown(supabase, event.user_id, 'network', event.network) : true
 
-    // Only pay for the IP lookup when an email is on the table.
-    const ipInfo =
-      isSession && deviceKnown && networkKnown ? null : await lookupIp(isSession ? event.ip : null)
-
-    const decision = decideAlert({
-      event,
-      device,
-      deviceKnown,
-      networkKnown,
-      isTestAccount: TEST_USER_ID !== '' && event.user_id === TEST_USER_ID,
-      ipInfo,
-    })
+    const decision = decideAlert({ event, device, deviceKnown, networkKnown })
 
     if (decision.action === 'alert') {
+      const ipInfo = await lookupIp(isSession ? event.ip : null)
       const { subject, html } = buildAlertEmail({
         event,
         reasons: decision.reasons,
@@ -149,6 +137,6 @@ Deno.serve(async (req) => {
     return json({ ok: true, decision })
   } catch (err) {
     console.error('auth-alerts error:', err)
-    return json({ error: String(err) }, 500)
+    return json({ error: 'Internal error' }, 500)
   }
 })

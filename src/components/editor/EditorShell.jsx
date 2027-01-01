@@ -1,10 +1,22 @@
 import { forwardRef } from 'react'
 import { EditorContent } from '@tiptap/react'
+import EditorSkeleton from './EditorSkeleton'
 
 // Pick the empty-state message + action that matches where the user actually
 // is, so a blank editor never leaves them guessing what to do next.
 function ContextualEmpty({ emptyState }) {
   const kind = emptyState?.kind ?? 'none'
+
+  if (kind === 'error') {
+    return (
+      <div className="editor-empty" role="alert">
+        <p>This page couldn&rsquo;t be loaded. Check your connection.</p>
+        <button type="button" className="secondary" onClick={emptyState.onRetry}>
+          Try again
+        </button>
+      </div>
+    )
+  }
 
   if (kind === 'section') {
     return (
@@ -34,19 +46,22 @@ function ContextualEmpty({ emptyState }) {
 
   return (
     <div className="editor-empty">
-      <p>Select a tracker or create a new one to start writing.</p>
+      <p>Pick a page, or create a new one, to start writing.</p>
     </div>
   )
 }
 
-const EditorShell = forwardRef(function EditorShell({ hasEditorTarget, editor, emptyState }, ref) {
+const EditorShell = forwardRef(function EditorShell(
+  { hasEditorTarget, showSkeleton, editor, emptyState },
+  ref,
+) {
+  let content = <ContextualEmpty emptyState={emptyState} />
+  if (hasEditorTarget) {
+    content = showSkeleton ? <EditorSkeleton /> : <EditorContent editor={editor} />
+  }
   return (
     <div className="editor-shell" ref={ref}>
-      {hasEditorTarget ? (
-        <EditorContent editor={editor} />
-      ) : (
-        <ContextualEmpty emptyState={emptyState} />
-      )}
+      {content}
     </div>
   )
 })

@@ -12,7 +12,9 @@ export const clearNavHierarchyCache = () => pageHierarchyCache.clear()
 
 /**
  * Resolves a deep-link target into the full notebook/section/page hierarchy.
- * Returns null when the target cannot be resolved.
+ * Returns null when the target doesn't exist, and { loadFailed: true } when we
+ * couldn't find out (no connection), so a network hiccup is never reported as a
+ * deleted page.
  */
 export const resolveNavHierarchy = async ({ notebookId = null, sectionId = null, pageId = null, blockId = null }) => {
   if (pageId && sectionId && notebookId) {
@@ -37,9 +39,8 @@ export const resolveNavHierarchy = async ({ notebookId = null, sectionId = null,
         .maybeSingle(),
     )
 
-    if (error || !data?.section_id) {
-      return null
-    }
+    if (error) return { loadFailed: true }
+    if (!data?.section_id) return null
 
     const pageSection = Array.isArray(data.sections) ? data.sections[0] : data.sections
     const resolvedNotebookId = pageSection?.notebook_id ?? null
@@ -67,9 +68,8 @@ export const resolveNavHierarchy = async ({ notebookId = null, sectionId = null,
         .maybeSingle(),
     )
 
-    if (error || !data?.notebook_id) {
-      return null
-    }
+    if (error) return { loadFailed: true }
+    if (!data?.notebook_id) return null
 
     return {
       notebookId: data.notebook_id,

@@ -1,4 +1,5 @@
 import { Extension } from '@tiptap/core'
+import { editLink } from './editLink'
 import { toggleLineStrike } from './toggleLineStrike'
 import { clearLineFormatting } from './clearLineFormatting'
 import { applyMarkSmart, toggleMarkSmart, isMarkActiveForToggle } from '../../utils/smartMark'
@@ -23,17 +24,7 @@ export const LinkShortcut = Extension.create({
         return true
       },
       'Mod-k': () => {
-        const previous = this.editor.getAttributes('link')?.href ?? ''
-        const nextUrl = window.prompt('Enter link URL', previous)
-        if (nextUrl === null) return true
-        const trimmed = nextUrl.trim()
-        if (!trimmed) {
-          this.editor.chain().focus().unsetLink().run()
-          return true
-        }
-        const href =
-          /^https?:\/\//i.test(trimmed) || trimmed.startsWith('#') ? trimmed : `https://${trimmed}`
-        this.editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
+        void editLink(this.editor)
         return true
       },
       'Mod--': () => {

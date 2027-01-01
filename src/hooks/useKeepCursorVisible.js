@@ -12,13 +12,14 @@ import { getMountedEditorView } from '../utils/editorView'
  *
  * Ported from Notesnook's keep-in-view pattern
  * (packages/editor/src/extensions/keep-in-view/keep-in-view.ts):
- *   - measure the current selection rect via ProseMirror's coordsAtPos
- *     (falls back to window.getSelection when the contenteditable owns focus)
+ *   - measure the current selection rect, from the browser's own selection when
+ *     it has one and ProseMirror's coordsAtPos otherwise
  *   - use the toolbar's top edge as the bottom of the safe zone
  *   - scrollBy a bidirectional signed delta so the cursor lands inside the
- *     visible band, regardless of whether the editor currently has focus
+ *     visible band
  *
- * Runs on every transition of `toolbarExpanded` so collapse also recenters.
+ * Only runs while you are typing. When you are just reading, the cursor may be
+ * far away, and opening the toolbar must not jump to it.
  *
  * @param {{ enabled: boolean, editor: object, toolbarExpanded: boolean, toolbarRef: React.RefObject, editorPanelRef?: React.RefObject, padding?: number }} opts
  */
@@ -47,23 +48,18 @@ export function useKeepCursorVisible({
       const toolbarEl = toolbarRef.current
       if (!toolbarEl) return
 
-      // Prefer the native selection rect when the editor has focus — it's
-      // pixel-accurate. Fall back to ProseMirror's coordsAtPos so we still
-      // scroll when the user tapped the toggle without focusing the editor.
       let cursorTop = null
       let cursorBottom = null
 
       const view = getMountedEditorView(editor)
-      if (!view) return
+      if (!view?.hasFocus()) return
 
-      if (view.hasFocus()) {
-        const sel = window.getSelection()
-        if (sel && sel.rangeCount > 0) {
-          const rect = sel.getRangeAt(0).getBoundingClientRect()
-          if (rect.height > 0) {
-            cursorTop = rect.top
-            cursorBottom = rect.bottom
-          }
+      const sel = window.getSelection()
+      if (sel && sel.rangeCount > 0) {
+        const rect = sel.getRangeAt(0).getBoundingClientRect()
+        if (rect.height > 0) {
+          cursorTop = rect.top
+          cursorBottom = rect.bottom
         }
       }
 

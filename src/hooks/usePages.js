@@ -4,14 +4,16 @@ import { readPageDraft, clearPageDraft } from '../utils/localDrafts'
 import { classifyDraft } from '../utils/draftHelpers'
 import { runSupabaseQueryWithRetry } from '../utils/supabaseRetry'
 import { withTimeout } from '../utils/promiseTimeout'
-import { getSectionPages } from '../utils/sectionPages'
+import { areSectionPagesLoaded, getSectionPages, mergeFreshPages } from '../utils/sectionPages'
 import { toClientPage } from '../utils/pageModel'
 import { useSectionPageCache } from './useSectionPageCache'
 import { usePageContentCache, PAGE_CONTENT_STATUS } from './usePageContentCache'
 import { usePageRealtime } from './sync/usePageRealtime'
 import { usePageCrud } from './pages/usePageCrud'
 import { useSaveQueue } from './pages/useSaveQueue'
+import { SAVE_STATUS } from '../utils/saveStatus'
 import { useNavigationSelectionStore } from '../stores/navigationSelectionStore'
+import { showError } from '../stores/noticeStore'
 
 // How long the editor stays locked on resume while we check for edits made on
 // another device. Normally the check takes a fraction of a second; on a bad
@@ -26,7 +28,6 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
   const selectSection = useNavigationSelectionStore((state) => state.selectSection)
   const selectPage = useNavigationSelectionStore((state) => state.selectPage)
   const [dataLoading, setDataLoading] = useState(false)
-  const [message, setMessage] = useState('')
   const [titleDraft, setTitleDraft] = useState('')
   const [draftConflict, setDraftConflict] = useState(null)
   const [draftInvalidation, setDraftInvalidation] = useState(0)
@@ -45,7 +46,9 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
   const loadRequestIdRef = useRef(0)
   const {
     sectionPageCache,
+    pageListsReady,
     loadSectionPagesMeta,
+    loadAllSectionPages,
     seedSectionPages,
     updateCachedPage,
     removeCachedPage,
@@ -67,24 +70,42 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     pageContentCacheRef.current = pageContentCache
   }, [pageContentCache])
 
+  const sectionPageCacheRef = useRef(sectionPageCache)
+  useEffect(() => {
+    sectionPageCacheRef.current = sectionPageCache
+  }, [sectionPageCache])
+
+  // Look a page up wherever we know it from, so an edit is never dropped because
+  // you moved to another section (or its list is still loading).
+  const findPage = useCallback((pageId) => {
+    const matches = (page) => page.id === pageId
+    if (activePageRef.current?.id === pageId) return activePageRef.current
+    return (
+      pagesRef.current.find(matches) ??
+      Object.values(sectionPageCacheRef.current).flatMap((entry) => entry.pages).find(matches) ??
+      null
+    )
+  }, [])
+
   const {
     saveStatus,
     setSaveStatus,
     hasPendingSaves,
     scheduleSave,
     handleTitleChange,
+    showTitle,
     getHasPendingForPage,
     hasLocalChanges,
     settleBeacon,
     flushAllPendingSaves,
     flushSaveForPage,
     clearPendingTitle,
+    getPendingTitle,
     discardPendingSave,
     resolveConflictWithServer,
     resolveConflictWithDraft,
   } = useSaveQueue({
     userId,
-    pagesRef,
     activePageRef,
     titleDraftRef,
     remoteContentApplierRef,
@@ -94,12 +115,12 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     updateCachedPage,
     getKnownUpdatedAt,
     setKnownUpdatedAt,
-    setMessage,
     draftConflict,
     setDraftConflict,
     setActiveDraft,
     setDraftInvalidation,
     setTitleDraft,
+    findPage,
   })
 
   // Keep the active page id in a ref so the stable resume handler can read it
@@ -146,9 +167,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
         setPageContent(pageId, row.content, incomingTs, row.title)
       } else return
       if (typeof row.title === 'string') {
-        setPages((prev) =>
-          prev.map((item) => (item.id === pageId ? { ...item, title: row.title, updated_at: incomingTs } : item)),
-        )
+        showTitle(pageId, row.title)
         // The title box shows titleDraft, not the page list.
         if (pageId === activePageIdRef.current) {
           setTitleDraft(row.title)
@@ -156,7 +175,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
         }
       }
     },
-    [hasSeenVersion, hasLocalChanges, setPageContent],
+    [hasSeenVersion, hasLocalChanges, setPageContent, showTitle],
   )
   // Applying a remote version is async (image URLs get signed first), so run
   // them one at a time; otherwise two quick updates could trip over each other.
@@ -191,6 +210,11 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     setResumeSyncing(true)
 
     const sync = async () => {
+      // The page failed to load earlier, so there is nothing to compare: retry.
+      if (pageContentCacheRef.current[pageId]?.status === PAGE_CONTENT_STATUS.ERROR) {
+        await loadPageContent(pageId).catch(() => {})
+        return
+      }
       // If we were backgrounded right after typing, the last save went out as a
       // beacon. Wait for its answer first: until it's settled this device looks
       // like it has unsaved work and would refuse the remote content.
@@ -205,7 +229,24 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     await withTimeout(sync(), RESUME_SYNC_TIMEOUT_MS, () => undefined)
     // A newer resume owns the lock now; let it clear it.
     if (resumeSyncIdRef.current === syncId) setResumeSyncing(false)
-  }, [handleRemotePageChange, settleBeacon])
+  }, [handleRemotePageChange, loadPageContent, settleBeacon])
+
+  // Refresh every section's page list in one request (see loadAllSectionPages).
+  const refreshPageLists = useCallback(
+    async (sectionIds) => {
+      const rows = await loadAllSectionPages(sectionIds)
+      const { activeSectionId: openSectionId, activePageId: openPageId } =
+        useNavigationSelectionStore.getState()
+      const fresh = (rows ?? []).filter((row) => row.section_id === openSectionId)
+      if (fresh.length === 0) return
+      setPages((previous) =>
+        previous.length > 0 && previous[0].section_id === openSectionId
+          ? mergeFreshPages(previous, fresh, openPageId)
+          : previous,
+      )
+    },
+    [loadAllSectionPages],
+  )
 
   const cachedActiveSectionPages = useMemo(
     () => getSectionPages(sectionPageCache, activeSectionId),
@@ -220,19 +261,21 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     if (!activePageServer) return null
     const contentEntry = pageContentCache[activePageId]
     const contentLoaded = contentEntry?.status === PAGE_CONTENT_STATUS.LOADED
+    const loadFailed = contentEntry?.status === PAGE_CONTENT_STATUS.ERROR
     // undefined signals "content not yet fetched from cache" — keeps the editor
     // in loading state until the single-row content fetch completes.
     const serverContent = contentLoaded ? (contentEntry.content ?? null) : undefined
 
     // While a conflict is pending, show server content (modal blocks interaction).
     if (draftConflict?.pageId === activePageId) {
-      return { ...activePageServer, content: serverContent }
+      return { ...activePageServer, loadFailed, content: serverContent }
     }
     if (!activeDraft || activeDraft.pageId !== activePageId) {
-      return { ...activePageServer, content: serverContent }
+      return { ...activePageServer, loadFailed, content: serverContent }
     }
     return {
       ...activePageServer,
+      loadFailed,
       title: typeof activeDraft.title === 'string' ? activeDraft.title : activePageServer.title,
       content: contentLoaded && !activeDraft.waiting ? (activeDraft.content ?? serverContent) : undefined,
     }
@@ -256,7 +299,12 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     if (!activePageId) return
     const entry = pageContentCacheRef.current[activePageId]
     if (entry?.status === PAGE_CONTENT_STATUS.LOADED || entry?.status === PAGE_CONTENT_STATUS.LOADING) return
-    loadPageContent(activePageId)
+    // A failed load is shown in the editor, with a button to try again.
+    loadPageContent(activePageId).catch(() => {})
+  }, [activePageId, loadPageContent])
+
+  const retryActivePage = useCallback(() => {
+    loadPageContent(activePageId).catch(() => {})
   }, [activePageId, loadPageContent])
 
   // Read the draft and detect conflicts in a single effect so both values are
@@ -302,17 +350,17 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     setPages([])
     setLoadedPagesSectionId(null)
     setDataLoading(false)
-    setMessage('')
     setTitleDraft('')
     setActiveDraft(null)
   }, [userId])
 
+  // `quiet` refreshes a list that is already on screen: no loading state, and a
+  // failure just leaves the list as it was.
   const loadPages = useCallback(
-    async (sectionId) => {
+    async (sectionId, { quiet = false } = {}) => {
       if (!userId || !sectionId) return
       const requestId = ++loadRequestIdRef.current
-      setDataLoading(true)
-      setMessage('')
+      setDataLoading(!quiet)
       const { data, error } = await runSupabaseQueryWithRetry(() =>
         supabase
           .from('pages')
@@ -325,7 +373,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       if (loadRequestIdRef.current !== requestId) return
 
       if (error) {
-        setMessage(error.message)
+        if (!quiet) showError('Couldn\u2019t load the pages in this section', error)
         setDataLoading(false)
         return
       }
@@ -361,48 +409,50 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
       setDataLoading(false)
       return
     }
-    setPages([])
-    setLoadedPagesSectionId(null)
-    loadPages(activeSectionId)
+    // Show the list we already have straight away, then refresh it.
+    const alreadyListed = areSectionPagesLoaded(sectionPageCacheRef.current, activeSectionId)
+    setPages(getSectionPages(sectionPageCacheRef.current, activeSectionId))
+    setLoadedPagesSectionId(alreadyListed ? activeSectionId : null)
+    loadPages(activeSectionId, { quiet: alreadyListed })
   }, [activeSectionId, loadPages])
 
+  // Keep the title box in step with the open page without undoing what you are
+  // typing: a save that finishes mid-word reports the older title.
+  const titlePageIdRef = useRef(null)
   useEffect(() => {
-    if (activePage) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronize the editable title when the selected page changes
-      setTitleDraft(activePage.title)
-    } else {
-      setTitleDraft('')
-    }
+    const nextTitle = getPendingTitle(activePageId) ?? activePage?.title ?? ''
+    const samePage = titlePageIdRef.current === activePageId
+    titlePageIdRef.current = activePageId
+    if (samePage && titleDraftRef.current.trim() === nextTitle.trim()) return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- synchronize the editable title with the open page
+    setTitleDraft(nextTitle)
+  }, [activePageId, activePage, getPendingTitle])
+
+  useEffect(() => {
     if (!activePageId) {
-      setSaveStatus('Saved')
+      setSaveStatus(SAVE_STATUS.SAVED)
       return
     }
     if (getHasPendingForPage(activePageId)) {
-      setSaveStatus('Saving...')
+      setSaveStatus(SAVE_STATUS.SAVING)
       return
     }
-    if (activeDraft) {
-      setSaveStatus('Unsaved (local)')
-      return
-    }
-    setSaveStatus('Saved')
-  }, [activeDraft, activePageId, activePage, getHasPendingForPage, setSaveStatus])
+    setSaveStatus(activeDraft ? SAVE_STATUS.LOCAL : SAVE_STATUS.SAVED)
+  }, [activeDraft, activePageId, getHasPendingForPage, setSaveStatus])
 
   const {
     dailySourceSaving,
     createPage,
     reorderSectionPages,
     setDailySourcePage,
-    deletePage,
+    deleteActivePage,
     deletePages,
   } = usePageCrud({
     userId,
-    pages,
     pagesRef,
+    sectionPageCacheRef,
     activePageRef,
-    pageContentCacheRef,
     setPages,
-    setMessage,
     setPageContent,
     seedSectionPages,
     removeCachedPage,
@@ -431,25 +481,26 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
   return {
     pages,
     sectionPageCache,
+    pageListsReady,
     loadSectionPagesMeta,
+    refreshPageLists,
+    retryActivePage,
     loadedPagesSectionId,
     activePageId,
     activePage,
     titleDraft,
     setTitleDraft,
-    saveStatus: resumeSyncing ? 'Syncing...' : saveStatus,
+    saveStatus: resumeSyncing ? SAVE_STATUS.SYNCING : saveStatus,
     setSaveStatus,
     hasPendingSaves,
     dataLoading,
     dailySourceSaving,
-    message,
-    setMessage,
     scheduleSave,
     handleTitleChange,
     createPage,
     reorderSectionPages,
     setDailySourcePage,
-    deletePage,
+    deleteActivePage,
     deletePages,
     activePageRef,
     draftConflictRef,

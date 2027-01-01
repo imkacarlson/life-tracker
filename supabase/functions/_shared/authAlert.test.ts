@@ -4,10 +4,9 @@ import {
   buildAlertEmail,
   decideAlert,
   describeDevice,
-  isAutomatedClient,
 } from './authAlert.ts'
 
-// Typical browser user agents, plus Playwright's.
+// Typical browser user agents.
 const UA = {
   claudeApp:
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Claude/2.7032.0 Chrome/152.0.7977.130 Safari/537.36 MSIX',
@@ -21,8 +20,6 @@ const UA = {
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36',
   headless:
     'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/140.0.0.0 Safari/537.36',
-  pixel7:
-    'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
   edge:
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0',
   iphoneSafari:
@@ -62,18 +59,8 @@ describe('describeDevice', () => {
   })
 })
 
-describe('isAutomatedClient', () => {
-  it('matches Playwright and Node clients only', () => {
-    expect(isAutomatedClient(UA.headless)).toBe(true)
-    expect(isAutomatedClient(UA.pixel7)).toBe(true)
-    expect(isAutomatedClient('node')).toBe(true)
-    expect(isAutomatedClient(UA.androidChrome)).toBe(false)
-    expect(isAutomatedClient(UA.chromeWin)).toBe(false)
-  })
-})
-
 describe('decideAlert', () => {
-  const base = { device: 'Chrome on Windows', isTestAccount: false, ipInfo: null }
+  const base = { device: 'Chrome on Windows' }
 
   it('stays quiet for a known device on a known network', () => {
     const d = decideAlert({ ...base, event: session(), deviceKnown: true, networkKnown: true })
@@ -100,49 +87,6 @@ describe('decideAlert', () => {
   it('always alerts on a new account', () => {
     const event: AuthEvent = { type: 'user_created', user_id: 'x', email: 'x@example.com', at: '2026-09-24T20:00:00Z' }
     expect(decideAlert({ ...base, event, deviceKnown: true, networkKnown: true }).action).toBe('alert')
-  })
-
-  describe('E2E test account', () => {
-    const test = { ...base, isTestAccount: true, deviceKnown: false }
-    const azure = { org: 'AS8075 Microsoft Corporation' }
-
-    it('is muted for the runner on GitHub (Azure) networks', () => {
-      for (const ua of [UA.headless, UA.pixel7, 'node']) {
-        const d = decideAlert({ ...test, event: session({ user_agent: ua }), networkKnown: false, ipInfo: azure })
-        expect(d).toEqual({ action: 'quiet', reason: 'E2E test runner' })
-      }
-    })
-
-    it('is muted for local test runs from a known network', () => {
-      const d = decideAlert({ ...test, event: session({ user_agent: UA.headless }), networkKnown: true })
-      expect(d.action).toBe('quiet')
-    })
-
-    it('still alerts for a real browser on that account', () => {
-      const d = decideAlert({ ...test, event: session({ user_agent: UA.androidChrome }), networkKnown: false, ipInfo: azure })
-      expect(d.action).toBe('alert')
-    })
-
-    it('still alerts for an automated client on an unknown non-GitHub network', () => {
-      const d = decideAlert({
-        ...test,
-        event: session({ user_agent: UA.headless }),
-        networkKnown: false,
-        ipInfo: { org: 'AS9009 M247 Europe SRL' },
-      })
-      expect(d.action).toBe('alert')
-    })
-
-    it('does not mute the owner even with an automated UA', () => {
-      const d = decideAlert({
-        ...base,
-        event: session({ user_agent: UA.headless }),
-        deviceKnown: false,
-        networkKnown: false,
-        ipInfo: azure,
-      })
-      expect(d.action).toBe('alert')
-    })
   })
 })
 

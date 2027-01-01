@@ -58,7 +58,7 @@ export const getNavigationTargetStatus = ({
     return { type: 'wait' }
   }
   if (sectionEntry.status === 'error') {
-    return { type: 'missing' }
+    return { type: 'loadFailed' }
   }
   // status === 'loaded'
   if (!sectionEntry.pages?.some((p) => p.id === target.pageId)) {

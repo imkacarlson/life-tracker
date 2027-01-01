@@ -35,8 +35,7 @@ const RESTORE_REACHED_TOLERANCE_PX = 2
  *   offset and restored without calling scrollIntoView, so returning to a page
  *   puts the cursor/selection back where it was without fighting scroll restore.
  *
- * Surface detection (desktop `.editor-panel` vs mobile window) is delegated to
- * `getEditorScrollSurface`. Restoration defers to the keyboard
+ * Restoration defers to the keyboard
  * (`useKeepCaretAboveKeyboard`) and pinch-zoom (`useContentZoom`) on mobile, and
  * to deep-link block scrolling via the `skip` flag.
  *
@@ -190,18 +189,8 @@ export function useScrollRestoration({
     if (!ready || !pageId || skip) return undefined
     const container = containerRef.current
 
-    const recordOffset = () => {
-      const surface = getEditorScrollSurface(container)
-      if (isTouchOnly && surface.target === window) {
-        const hashPageId = new URLSearchParams(window.location.hash.slice(1)).get('pg')
-        if (hashPageId !== pageId) return
-      }
-      captureCurrentState()
-    }
-
-    // Whichever surface scrolls, recordOffset reads the correct one.
-    if (container) container.addEventListener('scroll', recordOffset, { passive: true })
-    window.addEventListener('scroll', recordOffset, { capture: true, passive: true })
+    const recordOffset = () => captureCurrentState()
+    container?.addEventListener('scroll', recordOffset, { passive: true })
     // Flush immediately when the page is being hidden/unloaded so a reload
     // within the debounce window doesn't lose the latest offset.
     const flush = () => {
@@ -210,12 +199,11 @@ export function useScrollRestoration({
     window.addEventListener('pagehide', flush)
 
     return () => {
-      if (container) container.removeEventListener('scroll', recordOffset)
-      window.removeEventListener('scroll', recordOffset, true)
+      container?.removeEventListener('scroll', recordOffset)
       window.removeEventListener('pagehide', flush)
       flushPersist()
     }
-  }, [containerRef, pageId, ready, skip, isTouchOnly, captureCurrentState, flushPersist])
+  }, [containerRef, pageId, ready, skip, captureCurrentState, flushPersist])
 
   // Save cursor/selection changes even when the user has not scrolled.
   useEffect(() => {
@@ -242,7 +230,8 @@ export function useScrollRestoration({
   }, [skip, ready, pageId, captureCurrentState])
 
   // --- Restore on page change ---------------------------------------------
-  useEffect(() => {
+  // A layout effect, so a new page is never painted at the old page's offset.
+  useLayoutEffect(() => {
     if (!ready || !pageId || !editor) return undefined
     if (skip) {
       return undefined
@@ -258,12 +247,8 @@ export function useScrollRestoration({
     if (savedScrollTop == null) {
       // No memory for this page → start at the top. The scroll container is
       // reused across page switches, so its scrollTop would otherwise carry over.
-      const raf = requestAnimationFrame(() => {
-        restoringRef.current = true
-        initialSurface.set(0)
-        restoringRef.current = false
-      })
-      return () => cancelAnimationFrame(raf)
+      initialSurface.set(0)
+      return undefined
     }
 
     // Mobile guards own scroll right now — leave the offset alone.
@@ -342,7 +327,7 @@ export function useScrollRestoration({
       raf = requestAnimationFrame(tick)
     }
 
-    raf = requestAnimationFrame(tick)
+    tick()
 
     timer = setTimeout(() => {
       // Outer safety net for a page genuinely shorter than the saved offset:

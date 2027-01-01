@@ -1,12 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
+import { askForText, askToConfirm } from '../stores/dialogStore'
+import { showError } from '../stores/noticeStore'
 import {
   deleteImagesFromStorage,
   collectImagePathsForCleanup,
 } from '../utils/imageCleanup'
 import { clearNavHierarchyCache } from '../utils/resolveNavHierarchy'
 import { runSupabaseQueryWithRetry } from '../utils/supabaseRetry'
-import { reindexSortOrder } from '../utils/sidebarReorder'
+import { saveOrder } from '../utils/saveOrder'
+import { nextSortOrder, renumberItems } from '../utils/sidebarReorder'
 import { useNavigationSelectionStore } from '../stores/navigationSelectionStore'
 
 export const useNotebooks = (userId, getPostDeleteTarget = null) => {
@@ -14,18 +17,17 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
   const activeNotebookId = useNavigationSelectionStore((state) => state.activeNotebookId)
   const selectNotebook = useNavigationSelectionStore((state) => state.selectNotebook)
   const clearSelection = useNavigationSelectionStore((state) => state.clearSelection)
-  const [message, setMessage] = useState('')
   // True until the initial fetch has resolved at least once. The boot splash
   // stays up while this is true so a returning user goes splash -> editor
   // without flashing the empty-account WelcomeScreen in between.
   const [notebooksLoading, setNotebooksLoading] = useState(true)
   const [loadedUserId, setLoadedUserId] = useState(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const loadRequestIdRef = useRef(0)
 
   const loadNotebooks = useCallback(async () => {
     if (!userId) return
     const requestId = ++loadRequestIdRef.current
-    setMessage('')
     const { data, error } = await runSupabaseQueryWithRetry(() =>
       supabase
         .from('notebooks')
@@ -36,8 +38,9 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
 
     if (loadRequestIdRef.current !== requestId) return
 
+    setLoadFailed(Boolean(error))
     if (error) {
-      setMessage(error.message)
+      // App shows LoadErrorScreen for this.
       setLoadedUserId(userId)
       setNotebooksLoading(false)
       return
@@ -58,7 +61,6 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
         loadRequestIdRef.current += 1
         setNotebooks([])
         clearSelection()
-        setMessage('')
         setLoadedUserId(null)
         setNotebooksLoading(false)
         return
@@ -71,30 +73,30 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
 
   const createNotebook = useCallback(async (session) => {
     if (!session) return null
-    const title = window.prompt('Notebook name', 'My Notebook')
+    const title = await askForText({ title: 'New notebook', placeholder: 'Name', confirmLabel: 'Create' })
     if (!title) return null
     const { data, error } = await supabase
       .from('notebooks')
       .insert({
         title: title.trim(),
         user_id: session.user.id,
+        sort_order: nextSortOrder(notebooks),
       })
       .select()
       .single()
 
     if (error) {
-      setMessage(error.message)
+      showError('Couldn\u2019t create the notebook', error)
       return null
     }
 
     setNotebooks((prev) => [...prev, data])
-    selectNotebook(data.id)
     return data
-  }, [selectNotebook])
+  }, [notebooks])
 
   const renameNotebook = async (notebook) => {
     if (!notebook) return
-    const nextTitle = window.prompt('Rename notebook', notebook.title)
+    const nextTitle = await askForText({ title: 'Rename notebook', value: notebook.title })
     if (!nextTitle) return
     const { error } = await supabase
       .from('notebooks')
@@ -102,7 +104,7 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
       .eq('id', notebook.id)
 
     if (error) {
-      setMessage(error.message)
+      showError('Couldn\u2019t rename the notebook', error)
       return
     }
 
@@ -113,9 +115,12 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
 
   const deleteNotebook = async (notebook) => {
     if (!notebook) return
-    const confirmDelete = window.confirm(
-      `Delete "${notebook.title}"? This will delete all its sections and pages.`,
-    )
+    const confirmDelete = await askToConfirm({
+      title: `Delete \u201c${notebook.title}\u201d?`,
+      message: 'All of its sections and pages will be deleted too. This can\u2019t be undone.',
+      confirmLabel: 'Delete notebook',
+      danger: true,
+    })
     if (!confirmDelete) return
 
     // Collect image paths from all pages in this notebook before cascade delete.
@@ -147,14 +152,14 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
     })
 
     if (pagesError) {
-      setMessage(pagesError.message)
+      showError('Couldn\u2019t delete the notebook', pagesError)
       return
     }
 
     const { error } = await supabase.from('notebooks').delete().eq('id', notebook.id)
 
     if (error) {
-      setMessage(error.message)
+      showError('Couldn\u2019t delete the notebook', error)
       return
     }
 
@@ -177,35 +182,21 @@ export const useNotebooks = (userId, getPostDeleteTarget = null) => {
     }
   }
 
-  // Reorder notebooks within the sidebar (drag-and-drop). Reindex sort_order to
-  // index + 1, update local state optimistically, then persist each row in
-  // parallel — mirrors reorderTrackers.
-  const reorderNotebooks = useCallback(
-    async (nextNotebooks) => {
-      if (!userId || !Array.isArray(nextNotebooks)) return
-      const reordered = reindexSortOrder(nextNotebooks)
-      setNotebooks(reordered)
-      const updates = reordered.map((item) =>
-        supabase.from('notebooks').update({ sort_order: item.sort_order }).eq('id', item.id),
-      )
-      const results = await Promise.all(updates)
-      const error = results.find((result) => result.error)?.error
-      if (error) {
-        setMessage(error.message)
-      }
-    },
-    [userId],
-  )
+  // Show the new order straight away, then save the positions that changed.
+  const reorderNotebooks = useCallback((nextNotebooks) => {
+    const { reordered, changed } = renumberItems(nextNotebooks)
+    setNotebooks(reordered)
+    return saveOrder('notebooks', changed)
+  }, [])
 
   const activeNotebook = notebooks.find((notebook) => notebook.id === activeNotebookId) ?? null
 
   return {
     notebooks,
     notebooksLoading: Boolean(userId) && (notebooksLoading || loadedUserId !== userId),
+    notebooksLoadFailed: loadFailed,
     activeNotebookId,
     activeNotebook,
-    message,
-    setMessage,
     createNotebook,
     renameNotebook,
     deleteNotebook,

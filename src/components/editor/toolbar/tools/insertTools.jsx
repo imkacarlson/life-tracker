@@ -1,46 +1,28 @@
-import { useMemo, useRef, useState } from 'react'
+import { useRef } from 'react'
 import {
-  LinkIcon, UnlinkIcon, ImageIcon,
-  TableIcon, AddRowIcon, AddColIcon, DeleteTableIcon, ShadingIcon,
+  LinkIcon, ImageIcon, TableIcon, ShadingIcon, ChevronDownIcon,
 } from '../../ToolbarIcons'
+import { editLink } from '../../../../extensions/keyboard/editLink'
 import { useEditorUIStore } from '../../../../stores/editorUIStore'
 import ShadingPicker from '../ShadingPicker'
 import TablePicker from '../TablePicker'
 import { useToolbarContext } from '../ToolbarContext'
-import { useOutsideClick } from '../useOutsideClick'
-import { cmd, buildThemeRows } from '../toolHelpers'
-import { STANDARD_SHADING_COLORS } from '../toolConstants'
+import { isInTable } from '../toolbarEditorState'
+import { cmd } from '../toolHelpers'
+import { PopoverBtn } from './PopoverBtn'
 import { Btn } from './ToolButton'
 
-// --- Link / Unlink --------------------------------------------------------
+// --- Link -----------------------------------------------------------------
 
 export function LinkTool({ editor }) {
-  const handleSetLink = () => {
-    if (!editor) return
-    const previousUrl = editor.getAttributes('link').href
-    const url = window.prompt('Paste a link URL', previousUrl || '')
-    if (url === null) return
-    if (url === '') {
-      editor.chain().focus().unsetLink().run()
-      return
-    }
-    editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run()
-  }
-  return (
-    <Btn onActivate={handleSetLink} title="Link" ariaLabel="Insert link">
-      <LinkIcon />
-    </Btn>
-  )
-}
-
-export function UnlinkTool({ editor }) {
   return (
     <Btn
-      onActivate={() => cmd(editor)?.unsetLink().run()}
-      title="Unlink"
-      ariaLabel="Remove link"
+      active={editor?.isActive('link')}
+      onActivate={() => editor && editLink(editor)}
+      title="Link"
+      ariaLabel="Add or edit link"
     >
-      <UnlinkIcon />
+      <LinkIcon />
     </Btn>
   )
 }
@@ -75,154 +57,82 @@ export function ImageTool() {
   )
 }
 
-// --- Table (insert picker + row/col/delete + shading) --------------------
+// --- Table (insert picker + cell shading) --------------------------------
+// Row, column and delete actions live in the More and right-click menus.
 
 export function TableTool({ editor }) {
-  const [open, setOpen] = useState(false)
-  const [size, setSize] = useState({ rows: 2, cols: 2 })
-  const wrapRef = useRef(null)
-  const pickerRef = useRef(null)
-  const refs = useMemo(() => [wrapRef, pickerRef], [])
-  useOutsideClick({ isOpen: open, onClose: () => setOpen(false), refs })
-
-  const insert = (rows, cols) => {
-    cmd(editor)?.insertTable({ rows, cols, withHeaderRow: false }).run()
-    setOpen(false)
-  }
-
   return (
-    <div className="table-picker-wrap" ref={wrapRef}>
-      <Btn
-        onActivate={() => setOpen((prev) => !prev)}
-        title="Table"
-        ariaLabel="Insert table"
-      >
-        <TableIcon />
-      </Btn>
-      {open && (
+    <PopoverBtn
+      title="Table"
+      ariaLabel="Insert table"
+      buttonContent={<TableIcon />}
+      popoverLabel="Table size"
+    >
+      {(close) => (
         <TablePicker
-          pickerRef={pickerRef}
-          size={size}
-          setSize={setSize}
-          onInsert={insert}
-          onClose={() => setOpen(false)}
+          onInsert={(rows, cols) => {
+            close()
+            cmd(editor)?.insertTable({ rows, cols, withHeaderRow: false }).run()
+          }}
         />
       )}
-    </div>
+    </PopoverBtn>
   )
 }
 
-export function AddRowTool({ editor }) {
-  return (
-    <Btn
-      onActivate={() => cmd(editor)?.addRowAfter().run()}
-      title="Add row"
-    >
-      <AddRowIcon />
-    </Btn>
-  )
-}
+const getCellShading = (editor) =>
+  editor?.getAttributes('tableHeader')?.backgroundColor ||
+  editor?.getAttributes('tableCell')?.backgroundColor ||
+  null
 
-export function AddColTool({ editor }) {
-  return (
-    <Btn
-      onActivate={() => cmd(editor)?.addColumnAfter().run()}
-      title="Add column"
-    >
-      <AddColIcon />
-    </Btn>
-  )
-}
+const setCellShading = (editor, color) =>
+  cmd(editor)?.setCellAttribute('backgroundColor', color).run()
 
-export function DeleteTableTool({ editor }) {
-  return (
-    <Btn
-      onActivate={() => cmd(editor)?.deleteTable().run()}
-      title="Delete table"
-    >
-      <DeleteTableIcon />
-    </Btn>
-  )
-}
-
-// Shading is conditional: only rendered when the selection is inside a table.
+// The shading buttons only show while the cursor is inside a table. The color
+// bar shows the color that will be applied; "active" is the cell's real color.
 export function ShadingTool({ editor }) {
-  const inTable = useEditorUIStore((s) => s.inTable)
   const shadingColor = useEditorUIStore((s) => s.shadingColor)
-  const setShadingColor = useEditorUIStore((s) => s.setShadingColor)
-  const [open, setOpen] = useState(false)
-  const wrapRef = useRef(null)
-  const pickerRef = useRef(null)
-  const customInputRef = useRef(null)
-  const refs = useMemo(() => [wrapRef, pickerRef], [])
-  useOutsideClick({ isOpen: open, onClose: () => setOpen(false), refs })
+  if (!isInTable(editor)) return null
 
-  const themeRows = useMemo(() => buildThemeRows(), [])
-
-  if (!inTable) return null
-
-  // The remembered/persisted color drives the swatch and the main-button apply.
-  // The active (pressed) affordance should reflect the *current* cell's actual
-  // background instead, so the button isn't permanently "pressed" once a color
-  // is remembered. The toolbar editor-state selector tracks this value across
-  // selection changes.
-  const currentCellShading =
-    editor?.getAttributes('tableHeader')?.backgroundColor ||
-    editor?.getAttributes('tableCell')?.backgroundColor ||
-    null
-
-  const apply = () => {
-    if (!editor) return
-    const nextColor = currentCellShading ? null : shadingColor || null
-    cmd(editor)?.setCellAttribute('backgroundColor', nextColor).run()
-  }
-
-  const pick = (color) => {
-    if (!editor) return
-    setShadingColor(color || null)
-    cmd(editor)?.setCellAttribute('backgroundColor', color || null).run()
-    setOpen(false)
-  }
-
-  const handleCustom = (event) => {
-    const color = event.target.value
-    if (!color) return
-    pick(color)
-  }
+  const isShaded = Boolean(getCellShading(editor))
 
   return (
-    <div className="shading-control" ref={wrapRef}>
-      <Btn
-        active={Boolean(currentCellShading)}
-        onActivate={apply}
-        title="Shading"
-        ariaLabel="Cell shading"
-      >
-        <ShadingIcon />
-        <span
-          className="toolbar-color-bar"
-          style={{ backgroundColor: shadingColor ?? 'transparent' }}
-        />
-      </Btn>
-      <Btn
-        className="toolbar-btn-caret"
-        onActivate={() => setOpen((prev) => !prev)}
-        ariaLabel="Shading colors"
-      >
-        ▾
-      </Btn>
-      {open && (
+    <Btn
+      active={isShaded}
+      onActivate={() => setCellShading(editor, isShaded ? null : shadingColor)}
+      title="Cell shading"
+    >
+      <ShadingIcon />
+      <span
+        className="toolbar-color-bar"
+        style={{ backgroundColor: shadingColor ?? 'transparent' }}
+      />
+    </Btn>
+  )
+}
+
+export function ShadingColorTool({ editor }) {
+  const { isPhoneLayout } = useToolbarContext()
+  const setShadingColor = useEditorUIStore((s) => s.setShadingColor)
+  if (!isInTable(editor)) return null
+
+  return (
+    <PopoverBtn
+      title="Cell shading colors"
+      className={isPhoneLayout ? '' : 'toolbar-btn-caret'}
+      buttonContent={isPhoneLayout ? <ShadingIcon /> : <ChevronDownIcon />}
+      popoverLabel="Cell shading colors"
+    >
+      {(close) => (
         <ShadingPicker
-          pickerRef={pickerRef}
-          themeRows={themeRows}
-          standardColors={STANDARD_SHADING_COLORS}
-          shadingColor={shadingColor}
-          customInputRef={customInputRef}
-          onPick={pick}
-          onOpenCustom={() => customInputRef.current?.click()}
-          onCustomChange={handleCustom}
+          currentColor={getCellShading(editor)}
+          onPick={(color, { keepOpen = false } = {}) => {
+            if (!keepOpen) close()
+            setShadingColor(color)
+            setCellShading(editor, color)
+          }}
         />
       )}
-    </div>
+    </PopoverBtn>
   )
 }

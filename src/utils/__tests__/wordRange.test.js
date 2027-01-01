@@ -9,6 +9,7 @@ const schema = new Schema({
     doc: { content: 'block+' },
     paragraph: { group: 'block', content: 'inline*' },
     text: { group: 'inline' },
+    hardBreak: { group: 'inline', inline: true },
   },
 })
 
@@ -85,5 +86,18 @@ describe('getWordRangeAt', () => {
     const empty = doc.create(null, [p()])
     const state = stateWithCursor(empty, 1)
     expect(getWordRangeAt(state)).toBeNull()
+  })
+
+  it('finds the right word after a line break', () => {
+    // "one", a line break, then "two three". "two" is at positions 5 to 8.
+    const withBreak = doc.create(null, [
+      paragraph.create(null, [
+        schema.text('one'),
+        schema.nodes.hardBreak.create(),
+        schema.text('two three'),
+      ]),
+    ])
+    expect(getWordRangeAt(stateWithCursor(withBreak, 6))).toEqual({ from: 5, to: 8 })
+    expect(getWordRangeAt(stateWithCursor(withBreak, 4))).toEqual({ from: 1, to: 4 })
   })
 })

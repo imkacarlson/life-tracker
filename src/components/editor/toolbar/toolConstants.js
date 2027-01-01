@@ -48,31 +48,6 @@ export const HIGHLIGHT_COLORS = [
   ],
 ]
 
-// Text-appropriate colors (readable as letterforms, not pale highlight tints).
-export const TEXT_COLORS = [
-  [
-    { label: 'Black', value: '#000000' },
-    { label: 'Dark Gray', value: '#374151' },
-    { label: 'Gray', value: '#6b7280' },
-    { label: 'Red', value: '#dc2626' },
-    { label: 'Orange', value: '#ea580c' },
-  ],
-  [
-    { label: 'Amber', value: '#b45309' },
-    { label: 'Green', value: '#16a34a' },
-    { label: 'Teal', value: '#0d9488' },
-    { label: 'Blue', value: '#2563eb' },
-    { label: 'Navy', value: '#1e3a8a' },
-  ],
-  [
-    { label: 'Indigo', value: '#4f46e5' },
-    { label: 'Purple', value: '#7c3aed' },
-    { label: 'Magenta', value: '#c026d3' },
-    { label: 'Pink', value: '#db2777' },
-    { label: 'Maroon', value: '#7f1d1d' },
-  ],
-]
-
 // Cell-shading palettes. Theme palette mirrors the original derived swatches
 // (10 base x 5 brightness); buildThemeRows() in toolHelpers expands these.
 export const THEME_BASE_COLORS = [

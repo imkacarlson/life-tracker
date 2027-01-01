@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { EMPTY_DOC } from '../../utils/constants'
-import { collectAllImagePaths, deleteImagesFromStorage } from '../../utils/imageCleanup'
+import { deleteImagesFromStorage } from '../../utils/imageCleanup'
 import { clearPageDraft } from '../../utils/localDrafts'
 import { clearNavHierarchyCache } from '../../utils/resolveNavHierarchy'
-import { insertPageAfter, reindexSortOrder } from '../../utils/sidebarReorder'
+import { saveOrder } from '../../utils/saveOrder'
+import { insertPageAfter, nextSortOrder, renumberItems } from '../../utils/sidebarReorder'
+import { askToConfirm } from '../../stores/dialogStore'
+import { showDone, showError } from '../../stores/noticeStore'
 import { toClientPage } from '../../utils/pageModel'
+import { getSectionPages } from '../../utils/sectionPages'
 import { runSupabaseQueryWithRetry } from '../../utils/supabaseRetry'
 import { deletePageBatch } from './deletePageBatch'
 import { useNavigationSelectionStore } from '../../stores/navigationSelectionStore'
-
-const getNextSortOrder = (pages) => {
-  const orders = pages
-    .map((page) => page.sort_order)
-    .filter((value) => typeof value === 'number')
-  return orders.length > 0 ? Math.max(...orders) + 1 : 1
-}
 
 const insertPage = ({ session, sectionId, title, content, sortOrder }) =>
   supabase
@@ -41,12 +38,10 @@ const pageBatchDb = {
 
 export function usePageCrud({
   userId,
-  pages,
   pagesRef,
+  sectionPageCacheRef,
   activePageRef,
-  pageContentCacheRef,
   setPages,
-  setMessage,
   setPageContent,
   seedSectionPages,
   removeCachedPage,
@@ -57,7 +52,6 @@ export function usePageCrud({
   flushSaveForPage,
   discardPendingSave,
 }) {
-  const activeNotebookId = useNavigationSelectionStore((state) => state.activeNotebookId)
   const activeSectionId = useNavigationSelectionStore((state) => state.activeSectionId)
   const activePageId = useNavigationSelectionStore((state) => state.activePageId)
   const selectPage = useNavigationSelectionStore((state) => state.selectPage)
@@ -70,55 +64,42 @@ export function usePageCrud({
     setDailySourceSaving(false)
   }, [userId])
 
-  // Reordering can target any expanded section, not only the active one.
+  // Show the new order straight away, then save the positions that changed.
+  // Works for any section in the sidebar, not only the open one.
   const reorderSectionPages = useCallback(
-    async (sectionId, nextPages) => {
-      if (!userId || !sectionId || !Array.isArray(nextPages)) return
-      const reordered = reindexSortOrder(nextPages)
+    (sectionId, nextPages) => {
+      const { reordered, changed } = renumberItems(nextPages)
       seedSectionPages(sectionId, reordered)
-      if (sectionId === activeSectionId) {
-        setPages(reordered)
-      }
-
-      const updates = reordered.map((item) =>
-        supabase.from('pages').update({ sort_order: item.sort_order }).eq('id', item.id),
-      )
-      const results = await Promise.all(updates)
-      const error = results.find((result) => result.error)?.error
-      if (error) {
-        setMessage(error.message)
-        return
-      }
-
-      seedSectionPages(sectionId, reordered)
-      if (sectionId === activeSectionId) {
-        setPages(reordered)
-      }
+      if (sectionId === activeSectionId) setPages(reordered)
+      return saveOrder('pages', changed)
     },
-    [activeSectionId, seedSectionPages, setMessage, setPages, userId],
+    [activeSectionId, seedSectionPages, setPages],
   )
 
+  // Works for any section, not just the open one. Returns the new page.
   const createPage = async (session, sectionId) => {
-    if (!session || !sectionId) return
-    setMessage('')
+    if (!session || !sectionId) return null
     const title = 'Untitled'
-    const provisionalSortOrder = getNextSortOrder(pages)
+    const sectionPages =
+      sectionId === activeSectionId
+        ? pagesRef.current
+        : getSectionPages(sectionPageCacheRef.current, sectionId)
+    const provisionalSortOrder = nextSortOrder(sectionPages)
     const { data, error } = await insertPage({
       session, sectionId, title, content: EMPTY_DOC, sortOrder: provisionalSortOrder,
     })
 
     if (error) {
-      setMessage(error.message)
-      return
+      showError('Couldn\u2019t create the page', error)
+      return null
     }
 
     const created = { ...toClientPage(data), sort_order: provisionalSortOrder }
-    // New pages appear immediately after the selected page, then use the same
-    // persisted reorder path as drag-and-drop.
-    const desiredOrder = insertPageAfter(pages, created, activePageId)
-    await reorderSectionPages(sectionId, desiredOrder)
     setPageContent(data.id, EMPTY_DOC, data.updated_at, data.title)
-    selectPage(activeNotebookId, sectionId, data.id)
+    // Put it right below the open page. The positions save in the background, so
+    // you can start writing straight away.
+    void reorderSectionPages(sectionId, insertPageAfter(sectionPages, created, activePageId))
+    return created
   }
 
   const setDailySourcePage = useCallback(
@@ -128,7 +109,6 @@ export function usePageCrud({
       const target = currentPages.find((item) => item.id === pageId)
       if (!target || target.isDailySource) return
 
-      setMessage('')
       setDailySourceSaving(true)
       setPages((previous) =>
         previous.map((item) => ({
@@ -147,7 +127,7 @@ export function usePageCrud({
 
       if (clearError) {
         setPages(currentPages)
-        setMessage(clearError.message)
+        showError('Couldn\u2019t change the tracker page', clearError)
         seedSectionPages(activeSectionId, currentPages)
         setDailySourceSaving(false)
         return
@@ -165,20 +145,20 @@ export function usePageCrud({
 
       if (setError) {
         setPages(currentPages)
-        setMessage(setError.message)
+        showError('Couldn\u2019t change the tracker page', setError)
         await loadPages(activeSectionId)
         setDailySourceSaving(false)
         return
       }
 
       setDailySourceSaving(false)
+      showDone('This is now the tracker page')
     },
     [
       activeSectionId,
       loadPages,
       markCachedDailySourcePage,
       seedSectionPages,
-      setMessage,
       setPages,
       pagesRef,
       userId,
@@ -218,43 +198,23 @@ export function usePageCrud({
     }
   }
 
-  const deletePage = async (pageToDelete = null) => {
-    const page =
-      pageToDelete != null &&
-      typeof pageToDelete === 'object' &&
-      typeof pageToDelete.id === 'string' &&
-      typeof pageToDelete.title === 'string' &&
-      !('nativeEvent' in pageToDelete)
-        ? pageToDelete
-        : activePageRef.current
-    if (!page) return
-    const confirmDelete = window.confirm(`Delete "${page.title}"? This cannot be undone.`)
-    if (!confirmDelete) return
-
-    const pageContent = pageContentCacheRef.current[page.id]?.content ?? null
-    const imagePaths = collectAllImagePaths([{ ...page, content: pageContent }])
-    const { error } = await supabase.from('pages').delete().eq('id', page.id)
-
-    if (error) {
-      setMessage(error.message)
-      return
-    }
-
-    if (imagePaths.length > 0) {
-      void deleteImagesFromStorage(imagePaths)
-    }
-
-    forgetDeletedPages([page])
+  const deleteActivePage = () => {
+    if (activePageRef.current) return deletePages([activePageRef.current])
   }
 
-  // Delete several pages (sidebar Shift+click selection) after one confirmation.
+  // Delete one or more pages after a single confirmation.
   const deletePages = async (pagesToDelete) => {
     if (!pagesToDelete?.length) return
     const total = pagesToDelete.length
-    const label = total === 1 ? `"${pagesToDelete[0].title}"` : `${total} pages`
-    if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return
+    const label = total === 1 ? `\u201c${pagesToDelete[0].title}\u201d` : `${total} pages`
+    const confirmed = await askToConfirm({
+      title: `Delete ${label}?`,
+      message: 'This can\u2019t be undone.',
+      confirmLabel: total === 1 ? 'Delete page' : `Delete ${total} pages`,
+      danger: true,
+    })
+    if (!confirmed) return
 
-    setMessage('')
     const ids = pagesToDelete.map((page) => page.id)
     // Let unsaved typing finish saving first, so a late save can't hit a page
     // that no longer exists (and nothing is lost if the delete fails).
@@ -270,7 +230,12 @@ export function usePageCrud({
 
     const failedCount = total - deleted.size
     if (failedCount > 0) {
-      setMessage(`Deleted ${deleted.size} of ${total} pages. ${failedCount} could not be deleted: ${errorMessage}`)
+      showError(
+        total === 1
+          ? `Couldn\u2019t delete ${label}`
+          : `Deleted ${deleted.size} of ${total} pages, but couldn\u2019t delete the other ${failedCount}`,
+        errorMessage,
+      )
     }
   }
 
@@ -279,7 +244,7 @@ export function usePageCrud({
     createPage,
     reorderSectionPages,
     setDailySourcePage,
-    deletePage,
+    deleteActivePage,
     deletePages,
   }
 }
