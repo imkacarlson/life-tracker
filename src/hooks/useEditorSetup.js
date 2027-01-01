@@ -33,6 +33,7 @@ import {
   ListEnterOutdent,
   ListExitOnEmpty,
   ListBackspaceOutdent,
+  ListDeleteBlankLine,
   MobileLongPressSelect,
 } from '../extensions/keyboardShortcuts'
 import FindInDoc from '../extensions/findInDoc'
@@ -127,6 +128,7 @@ export const useEditorSetup = ({
         ListEnterOutdent,
         ListExitOnEmpty,
         ListBackspaceOutdent,
+        ListDeleteBlankLine,
         EnsureNodeIds,
         SecureImage.configure({ inline: false, allowBase64: false }),
         TableDragEscape,
