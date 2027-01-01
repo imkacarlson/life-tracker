@@ -324,6 +324,8 @@ export function useSaveQueue({
     flushAllPendingSaves: controller.flushAll,
     flushSaveForPage: controller.flush,
     clearPendingTitle,
+    // Drops everything queued for a page, including retries.
+    discardPendingSave: controller.discardConflict,
     resolveConflictWithServer,
     resolveConflictWithDraft,
   }

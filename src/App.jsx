@@ -189,6 +189,7 @@ function App() {
     reorderSectionPages,
     setDailySourcePage,
     deletePage,
+    deletePages,
     draftConflict,
     resolveConflictWithServer,
     resolveConflictWithDraft,
@@ -704,6 +705,7 @@ function App() {
     compactBadges,
     isMobileViewport,
     mobileSidebarOpen,
+    contextMenuOpen: treeContextMenu.open,
     onSelectNotebook: handleNotebookSelect,
     onSelectSection: handleSectionSelect,
     onSelectPage: handlePageSelect,
@@ -801,6 +803,8 @@ function App() {
         deleteSection(treeContextMenu.item)
       } else if (treeContextMenu.type === 'page') {
         deletePage(treeContextMenu.item)
+      } else if (treeContextMenu.type === 'pages') {
+        deletePages(treeContextMenu.item)
       }
     },
     onCopy: () => {

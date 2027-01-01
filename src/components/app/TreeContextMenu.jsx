@@ -4,6 +4,8 @@ function TreeContextMenu({ menu, onRename, onDelete, onCopy, onMove }) {
   const isNotebook = menu.type === 'notebook'
   const isSection = menu.type === 'section'
   const isPage = menu.type === 'page'
+  // Several selected pages: menu.item is the array of pages.
+  const isPageBatch = menu.type === 'pages'
 
   return (
     <div className="tree-context-menu" style={{ top: menu.y, left: menu.x }}>
@@ -25,6 +27,11 @@ function TreeContextMenu({ menu, onRename, onDelete, onCopy, onMove }) {
       {(isNotebook || isSection || isPage) ? (
         <button type="button" className="tree-context-item danger" onClick={onDelete}>
           Delete
+        </button>
+      ) : null}
+      {isPageBatch ? (
+        <button type="button" className="tree-context-item danger" onClick={onDelete}>
+          Delete {menu.item.length} pages
         </button>
       ) : null}
     </div>

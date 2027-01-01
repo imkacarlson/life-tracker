@@ -79,6 +79,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     flushAllPendingSaves,
     flushSaveForPage,
     clearPendingTitle,
+    discardPendingSave,
     resolveConflictWithServer,
     resolveConflictWithDraft,
   } = useSaveQueue({
@@ -393,6 +394,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     reorderSectionPages,
     setDailySourcePage,
     deletePage,
+    deletePages,
   } = usePageCrud({
     userId,
     pages,
@@ -408,6 +410,8 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     loadPages,
     getPostDeleteTarget,
     clearPendingTitle,
+    flushSaveForPage,
+    discardPendingSave,
   })
 
   const sectionDailySourcePage = pages.find((item) => item.isDailySource) ?? null
@@ -446,6 +450,7 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
     reorderSectionPages,
     setDailySourcePage,
     deletePage,
+    deletePages,
     activePageRef,
     draftConflictRef,
     sectionDailySourcePage,

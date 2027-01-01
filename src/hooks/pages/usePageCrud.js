@@ -6,6 +6,8 @@ import { clearPageDraft } from '../../utils/localDrafts'
 import { clearNavHierarchyCache } from '../../utils/resolveNavHierarchy'
 import { insertPageAfter, reindexSortOrder } from '../../utils/sidebarReorder'
 import { toClientPage } from '../../utils/pageModel'
+import { runSupabaseQueryWithRetry } from '../../utils/supabaseRetry'
+import { deletePageBatch } from './deletePageBatch'
 import { useNavigationSelectionStore } from '../../stores/navigationSelectionStore'
 
 const getNextSortOrder = (pages) => {
@@ -28,6 +30,15 @@ const insertPage = ({ session, sectionId, title, content, sortOrder }) =>
     .select()
     .single()
 
+const pageBatchDb = {
+  fetchContents: (ids) =>
+    runSupabaseQueryWithRetry(() => supabase.from('pages').select('id, content').in('id', ids)),
+  deleteRows: (ids) =>
+    runSupabaseQueryWithRetry(() => supabase.from('pages').delete().in('id', ids)),
+  fetchExisting: (ids) =>
+    runSupabaseQueryWithRetry(() => supabase.from('pages').select('id').in('id', ids)),
+}
+
 export function usePageCrud({
   userId,
   pages,
@@ -43,6 +54,8 @@ export function usePageCrud({
   loadPages,
   getPostDeleteTarget,
   clearPendingTitle,
+  flushSaveForPage,
+  discardPendingSave,
 }) {
   const activeNotebookId = useNavigationSelectionStore((state) => state.activeNotebookId)
   const activeSectionId = useNavigationSelectionStore((state) => state.activeSectionId)
@@ -172,6 +185,39 @@ export function usePageCrud({
     ],
   )
 
+  // After pages are gone from the database: drop every local trace of them and,
+  // if the open page was one of them, land on a page that still exists.
+  const forgetDeletedPages = (deletedPages) => {
+    if (deletedPages.length === 0) return
+    const deletedIds = new Set(deletedPages.map((page) => page.id))
+    const survives = (item) => !deletedIds.has(item.id)
+    const pagesBefore = pagesRef.current
+    const nextPages = pagesBefore.filter(survives)
+
+    clearNavHierarchyCache()
+    setPages((previous) => previous.filter(survives))
+    for (const page of deletedPages) {
+      removeCachedPage(page.section_id ?? activeSectionId, page.id)
+      clearPendingTitle(page.id)
+      discardPendingSave(page.id)
+      clearPageDraft(page.id)
+    }
+
+    const selection = useNavigationSelectionStore.getState()
+    const openPageId = selection.activePageId
+    if (!deletedIds.has(openPageId)) return
+    // Where the open page's old slot ends up once the deleted pages are removed.
+    const openIndex = pagesBefore.findIndex((item) => item.id === openPageId)
+    const slot = pagesBefore.slice(0, Math.max(openIndex, 0)).filter(survives).length
+    const nextPageId =
+      getPostDeleteTarget?.(nextPages, openPageId, slot) ?? nextPages[0]?.id ?? null
+    if (nextPageId) {
+      selectPage(selection.activeNotebookId, selection.activeSectionId, nextPageId)
+    } else {
+      selectSection(selection.activeNotebookId, selection.activeSectionId)
+    }
+  }
+
   const deletePage = async (pageToDelete = null) => {
     const page =
       pageToDelete != null &&
@@ -198,24 +244,33 @@ export function usePageCrud({
       void deleteImagesFromStorage(imagePaths)
     }
 
-    clearNavHierarchyCache()
-    const deletedIndex = pages.findIndex((item) => item.id === page.id)
-    const nextPages = pages.filter((item) => item.id !== page.id)
-    setPages(nextPages)
-    removeCachedPage(page.section_id ?? activeSectionId, page.id)
-    clearPendingTitle(page.id)
-    clearPageDraft(page.id)
-    const selection = useNavigationSelectionStore.getState()
-    if (selection.activePageId === page.id) {
-      const nextPageId =
-        getPostDeleteTarget?.(nextPages, page.id, deletedIndex) ??
-        nextPages[0]?.id ??
-        null
-      if (nextPageId) {
-        selectPage(selection.activeNotebookId, selection.activeSectionId, nextPageId)
-      } else {
-        selectSection(selection.activeNotebookId, selection.activeSectionId)
-      }
+    forgetDeletedPages([page])
+  }
+
+  // Delete several pages (sidebar Shift+click selection) after one confirmation.
+  const deletePages = async (pagesToDelete) => {
+    if (!pagesToDelete?.length) return
+    const total = pagesToDelete.length
+    const label = total === 1 ? `"${pagesToDelete[0].title}"` : `${total} pages`
+    if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return
+
+    setMessage('')
+    const ids = pagesToDelete.map((page) => page.id)
+    // Let unsaved typing finish saving first, so a late save can't hit a page
+    // that no longer exists (and nothing is lost if the delete fails).
+    await Promise.all(ids.map((id) => flushSaveForPage(id)))
+
+    const { deletedIds, imagePaths, errorMessage } = await deletePageBatch(ids, pageBatchDb)
+    if (imagePaths.length > 0) {
+      void deleteImagesFromStorage(imagePaths)
+    }
+
+    const deleted = new Set(deletedIds)
+    forgetDeletedPages(pagesToDelete.filter((page) => deleted.has(page.id)))
+
+    const failedCount = total - deleted.size
+    if (failedCount > 0) {
+      setMessage(`Deleted ${deleted.size} of ${total} pages. ${failedCount} could not be deleted: ${errorMessage}`)
     }
   }
 
@@ -225,5 +280,6 @@ export function usePageCrud({
     reorderSectionPages,
     setDailySourcePage,
     deletePage,
+    deletePages,
   }
 }

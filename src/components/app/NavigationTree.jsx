@@ -5,6 +5,8 @@ import SortableTreeRow from './SortableTreeRow'
 import { SECTION_PAGE_STATUS, getSectionPageEntry } from '../../utils/sectionPages'
 import { useLocalStorageState } from '../../hooks/useLocalStorageState'
 import { useSidebarDnd } from '../../hooks/useSidebarDnd'
+import { listVisiblePages } from '../../utils/pageRangeSelection'
+import { usePageMultiSelect } from './hooks/usePageMultiSelect'
 
 function NavigationTree({
   className = '',
@@ -20,6 +22,7 @@ function NavigationTree({
   compactBadges = false,
   isMobileViewport = false,
   mobileSidebarOpen = false,
+  contextMenuOpen = false,
   onSelectNotebook,
   onSelectSection,
   onSelectPage,
@@ -63,6 +66,18 @@ function NavigationTree({
   const expandedSections = expandedSectionsRaw instanceof Set
     ? expandedSectionsRaw
     : new Set(Array.isArray(expandedSectionsRaw) ? expandedSectionsRaw : [])
+  const visiblePages = listVisiblePages({
+    notebooks,
+    sections,
+    expandedNotebooks,
+    expandedSections,
+    sectionPageCache,
+  })
+  const { selectedPages, isPageSelected, selectRangeTo, clearPageSelection } = usePageMultiSelect({
+    visiblePages,
+    activePageId,
+    escapeDisabled: contextMenuOpen,
+  })
   const activeNotebook = notebooks.find((notebook) => notebook.id === activeNotebookId) ?? null
   const treeClassName = ['nav-tree-container', className].filter(Boolean).join(' ')
   const navScrollRef = useRef(null)
@@ -150,6 +165,7 @@ function NavigationTree({
   }
 
   const handleSelectNotebook = (id) => {
+    clearPageSelection()
     setExpandedNotebooks((prev) => {
       const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
       return [...new Set(prevSet).add(id)]
@@ -158,6 +174,7 @@ function NavigationTree({
   }
 
   const handleSelectSection = (section) => {
+    clearPageSelection()
     setExpandedSections((prev) => {
       const prevSet = prev instanceof Set ? prev : new Set(Array.isArray(prev) ? prev : [])
       return [...new Set(prevSet).add(section.id)]
@@ -167,6 +184,26 @@ function NavigationTree({
       notebookId: section.notebook_id,
       sectionId: section.id,
     })
+  }
+
+  const handlePageClick = (event, section, page) => {
+    if (event.shiftKey) {
+      // Take focus out of the editor so the next keystroke can't edit the note.
+      event.currentTarget.focus({ preventScroll: true })
+      selectRangeTo(page.id)
+      return
+    }
+    clearPageSelection()
+    onSelectPage?.({
+      notebookId: section.notebook_id,
+      sectionId: section.id,
+      pageId: page.id,
+    })
+  }
+
+  // Without this, Shift+click stretches the browser's text selection.
+  const handlePageMouseDown = (event) => {
+    if (event.shiftKey) event.preventDefault()
   }
 
   // Auto-expand when active IDs change from parent (deep links, URL navigation)
@@ -195,6 +232,12 @@ function NavigationTree({
   const handleOpenContextMenu = (type, item) => (event) => {
     event.preventDefault()
     event.stopPropagation()
+    if (type === 'page' && selectedPages.length > 1 && isPageSelected(item.id)) {
+      onOpenContextMenu?.(event, 'pages', selectedPages)
+      return
+    }
+    // Right-clicking outside the selection acts on that one item, as in OneNote.
+    clearPageSelection()
     onOpenContextMenu?.(event, type, item)
   }
 
@@ -242,7 +285,7 @@ function NavigationTree({
           onDragEnd={onDragEnd}
           onDragCancel={onDragCancel}
         >
-          <div ref={navScrollRef} className="nav-tree-scroll" role="tree" aria-label="Notebook navigation">
+          <div ref={navScrollRef} className="nav-tree-scroll" role="tree" aria-multiselectable="true" aria-label="Notebook navigation">
             <SortableContext
               items={notebooks.map((notebook) => notebook.id)}
               strategy={verticalListSortingStrategy}
@@ -388,14 +431,12 @@ function NavigationTree({
                                                 type="button"
                                                 role="treeitem"
                                                 aria-current={page.id === activePageId ? 'page' : undefined}
+                                                aria-selected={isPageSelected(page.id)}
                                                 className={`tree-node tree-node-page ${
                                                   page.id === activePageId ? 'active' : ''
-                                                }`}
-                                                onClick={() => onSelectPage?.({
-                                                  notebookId: section.notebook_id,
-                                                  sectionId: section.id,
-                                                  pageId: page.id,
-                                                })}
+                                                } ${isPageSelected(page.id) ? 'selected' : ''}`}
+                                                onMouseDown={handlePageMouseDown}
+                                                onClick={(event) => handlePageClick(event, section, page)}
                                                 onContextMenu={handleOpenContextMenu('page', page)}
                                                 onTouchStart={handleTouchStart('page', page)}
                                                 onTouchEnd={cancelLongPress}

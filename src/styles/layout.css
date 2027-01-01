@@ -358,6 +358,15 @@
   border-color: var(--accent-subtle);
 }
 
+/* Part of a Shift+click selection. Stronger fill than the open page, which keeps
+   its teal marker so you can still tell which one is open. */
+.tree-node-page.selected,
+.tree-node-page.selected:hover {
+  background: var(--accent-subtle);
+  border-color: var(--accent-light);
+  color: var(--text);
+}
+
 .tree-chevron {
   width: 1rem;
   height: 1rem;
