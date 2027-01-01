@@ -90,15 +90,7 @@ export function useAiDaily({
       }
 
       const { data, error } = await supabase.functions.invoke('generate-daily', {
-        body: {
-          // Only the older generate-daily function reads these two. Remove them
-          // once the current one is deployed.
-          provider: 'anthropic',
-          model: 'claude-sonnet-5-5',
-          trackerPages: sourcePagesForModel,
-          today,
-          dayOfWeek,
-        },
+        body: { trackerPages: sourcePagesForModel, today, dayOfWeek },
         headers: {
           Authorization: `Bearer ${session.access_token}`,
         },
