@@ -9,92 +9,17 @@ Building a personal task/notes tracker web app to replace OneNote. Single-user a
 - **Frontend:** React with Vite
 - **Backend/Database:** Supabase (Postgres + Auth + Realtime)
 - **Rich Text Editor:** Tiptap (ProseMirror-based)
-- **Hosting:** Vercel (later)
-- **AI:** Claude API (Phase 5)
+- **Hosting:** Vercel
+- **AI:** AI Daily, through the `generate-daily` edge function
 
-## Core Workflow to Replicate
+## How It Is Used
 
-The user organizes tasks in monthly "trackers" that are rich text documents:
-- Each month has a tracker page (e.g., "January 2026 Tracker")
-- Tracker contains **categories** as sections (Running, Finance, Wedding, etc.)
-- Each category contains rich content: bullet lists, numbered lists, nested lists, tables, images, links, etc.
-- The editor should feel like OneNote/Google Docs - a full rich text editing experience
-- Daily, user creates a **daily task list** by linking to items within tracker documents
-- Completing an item crosses it off in both places
+- Notes live in **notebooks > sections > pages**. Each page is one rich text document (Tiptap JSON in `pages.content`).
+- Tasks live in monthly tracker pages. Crossing a task off means striking it through.
+- Most day-to-day reading and editing happens by voice through the Muse and Duet connectors (`supabase/functions/agent-*`, `api/render-preview.js`, `tools/duet/`). The web and phone app is mainly for looking through notebooks by hand.
+- AI Daily builds a daily list from the page marked as the daily source (`is_tracker_page`) plus the template in Settings. Duet uses both of those too.
 
-## Development Phases
-
-### Phase 1: Foundation ✅ COMPLETE
-- React + Vite scaffolded
-- Supabase Auth working (email/password, single user)
-- Test table verified read/write
-- Sign up removed from UI
-
-### Phase 2: Rich Text Editor & Document Storage (CURRENT PHASE)
-
-**Goal:** Replace the test items UI with a full rich text editor that saves tracker documents to Supabase.
-
-1. Install Tiptap and extensions:
-   - `@tiptap/react` `@tiptap/starter-kit` `@tiptap/pm`
-   - Extensions: `@tiptap/extension-table` `@tiptap/extension-table-row` `@tiptap/extension-table-cell` `@tiptap/extension-table-header`
-   - Extensions: `@tiptap/extension-image` `@tiptap/extension-link` `@tiptap/extension-highlight` `@tiptap/extension-underline` `@tiptap/extension-text-align` `@tiptap/extension-color` `@tiptap/extension-text-style` `@tiptap/extension-placeholder`
-   - Extensions for lists: `@tiptap/extension-bullet-list` `@tiptap/extension-ordered-list` `@tiptap/extension-list-item` `@tiptap/extension-task-list` `@tiptap/extension-task-item`
-
-2. Create the database schema in Supabase:
-   ```sql
-   -- Drop the test table
-   drop table if exists public.test_items;
-
-   -- Tracker documents
-   create table public.trackers (
-     id uuid primary key default gen_random_uuid(),
-     user_id uuid not null references auth.users(id),
-     title text not null,
-     content jsonb default '{}',
-     created_at timestamptz default now(),
-     updated_at timestamptz default now()
-   );
-
-   alter table public.trackers enable row level security;
-
-   create policy "Users can read their trackers"
-     on public.trackers for select using (auth.uid() = user_id);
-   create policy "Users can insert their trackers"
-     on public.trackers for insert with check (auth.uid() = user_id);
-   create policy "Users can update their trackers"
-     on public.trackers for update using (auth.uid() = user_id);
-   create policy "Users can delete their trackers"
-     on public.trackers for delete using (auth.uid() = user_id);
-   ```
-
-3. Build the UI:
-   - **Sidebar/nav:** List of tracker documents with "New Tracker" button
-   - **Main area:** Tiptap editor with toolbar
-   - **Toolbar features:** Bold, italic, underline, strikethrough, highlight, text color, headings, bullet list, numbered list, task list (checkboxes), table (insert, add/remove rows/cols, cell color), image (paste or upload), link, undo/redo
-   - Keep toolbar clean and standard - use an icon-based toolbar similar to Google Docs/Notion
-
-4. Auto-save: Save document content (Tiptap JSON) to Supabase on changes with debounce (e.g., 2 seconds after last edit)
-
-5. Image handling: Upload pasted/dropped images to Supabase Storage, store the URL in the document
-
-**Phase 2 complete when:** User can create tracker documents, edit them with rich text features (lists, tables, images, links), and content persists across page reloads.
-
-### Phase 3: Daily Task List & Linking
-- Daily view page
-- Link to specific items/sections within tracker documents
-- Cross-off syncs between daily list and tracker
-- Tiptap supports node IDs for anchoring links
-
-### Phase 4: Mobile Polish & Touch (IN PROGRESS)
-- Responsive CSS for phone browser ✅
-- Touch-friendly toolbar ✅ (keyboard-aware: lifts above virtual keyboard via `useVirtualKeyboard` hook)
-- Drawing/annotation support (Tiptap has extensions for this)
-
-### Phase 5: AI Integration
-- Claude API connection
-- AI reads Tiptap JSON to understand tracker content
-- "Generate today's tasks" feature
-- Chat interface for querying tracker
+Keep those connectors working when changing the editor schema, `templateHelpers.js`, or `base.css` / `editor.css` (the preview images use those two stylesheets).
 
 ## Code Style Preferences
 
@@ -126,7 +51,7 @@ The user organizes tasks in monthly "trackers" that are rich text documents:
 Unit tests live in `src/utils/__tests__/`. They cover pure functions that take plain JS objects and return plain JS objects — no DOM, no jsdom needed.
 
 - `contentHelpers.test.js` — normalizeContent, collectStoragePaths, sanitizeContentForSave
-- `imageCleanup.test.js` — findRemovedImagePaths, collectAllImagePaths
+- `imageCleanup.test.js` — collectAllImagePaths
 - `navigationHelpers.test.js` — buildHash, parseDeepLink
 - `listHelpers.test.js` — getListDepthAt, getListItemTypeAt (uses real ProseMirror Schema/EditorState)
 - `draftHelpers.test.js` — detectConflict

@@ -14,10 +14,12 @@ vi.mock('./supabase', () => ({
   supabase: { from: mocks.from },
 }))
 
-import { persistSportsScoresEnabled } from './settingsPersistence'
+import { persistSettings } from './settingsPersistence'
 
-describe('persistSportsScoresEnabled', () => {
+describe('persistSettings', () => {
   beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-08-29T21:00:00.000Z'))
     mocks.getAccessTokenSync.mockReturnValue('access-token')
     mocks.eq.mockResolvedValue({ error: null })
     mocks.update.mockReturnValue({ eq: mocks.eq })
@@ -25,6 +27,7 @@ describe('persistSportsScoresEnabled', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -33,11 +36,7 @@ describe('persistSportsScoresEnabled', () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true })
     vi.stubGlobal('fetch', fetchMock)
 
-    const result = await persistSportsScoresEnabled(
-      'settings/id',
-      false,
-      '2026-08-29T21:00:00.000Z',
-    )
+    const result = await persistSettings('settings/id', { sports_scores_enabled: false })
 
     expect(result).toEqual({ error: null })
     expect(fetchMock).toHaveBeenCalledWith(
@@ -63,11 +62,7 @@ describe('persistSportsScoresEnabled', () => {
     vi.stubGlobal('fetch', fetchMock)
     mocks.getAccessTokenSync.mockReturnValue(null)
 
-    const result = await persistSportsScoresEnabled(
-      'settings-id',
-      true,
-      '2026-08-29T21:00:00.000Z',
-    )
+    const result = await persistSettings('settings-id', { sports_scores_enabled: true })
 
     expect(result).toEqual({ error: null })
     expect(fetchMock).not.toHaveBeenCalled()
@@ -79,21 +74,27 @@ describe('persistSportsScoresEnabled', () => {
     expect(mocks.eq).toHaveBeenCalledWith('id', 'settings-id')
   })
 
+  it('falls back to supabase-js for something too big to send as keepalive', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await persistSettings('settings-id', { daily_template_content: 'x'.repeat(60_000) })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mocks.update).toHaveBeenCalled()
+  })
+
   it('returns a useful error when PostgREST rejects the update', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue({
         ok: false,
         status: 403,
-        text: vi.fn().mockResolvedValue('permission denied'),
+        json: vi.fn().mockResolvedValue({ message: 'permission denied' }),
       }),
     )
 
-    const result = await persistSportsScoresEnabled(
-      'settings-id',
-      true,
-      '2026-08-29T21:00:00.000Z',
-    )
+    const result = await persistSettings('settings-id', { sports_scores_enabled: true })
 
     expect(result.error?.message).toBe('permission denied')
   })

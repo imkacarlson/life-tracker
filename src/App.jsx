@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { useNotebooks } from './hooks/useNotebooks'
 import { useSections } from './hooks/useSections'
@@ -8,7 +8,7 @@ import { useNavigation } from './hooks/useNavigation'
 import { useNavigationHistory } from './hooks/useNavigationHistory'
 import { useContentHydration } from './hooks/useContentHydration'
 import { useImageUpload } from './hooks/useImageUpload'
-import { useActivityTracking } from './hooks/useActivityTracking'
+import { useCloseOnBack } from './hooks/useCloseOnBack'
 import { useEditorSetup } from './hooks/useEditorSetup'
 import { useCustomDictionary } from './hooks/useCustomDictionary'
 import { useEditorSession } from './hooks/useEditorSession'
@@ -16,6 +16,7 @@ import { useResumeRefresh } from './hooks/useResumeRefresh'
 import { useApplyRemoteContent } from './hooks/sync/useApplyRemoteContent'
 import { useSaveLifecycle } from './components/app/hooks/useSaveLifecycle'
 import { useSidebarLayout } from './components/app/hooks/useSidebarLayout'
+import { useSidebarMenus } from './components/app/hooks/useSidebarMenus'
 import { clearNavHierarchyCache } from './utils/resolveNavHierarchy'
 import { isTouchOnlyDevice } from './utils/device'
 import { getMountedEditorView } from './utils/editorView'
@@ -23,9 +24,14 @@ import { registerDeepLinkSelectionApplier } from './utils/navigationHelpers'
 import { applyDeepLinkSelection } from './utils/deepLinkSelection'
 import { pickPostDeleteTarget } from './utils/navigationHistoryHelpers'
 import { SECTION_PAGE_STATUS, getSectionPageEntry } from './utils/sectionPages'
+import { landingTarget } from './utils/landingTarget'
+import { SAVE_STATUS } from './utils/saveStatus'
+import { useEditorUIStore } from './stores/editorUIStore'
 import { useNavigationSelectionStore } from './stores/navigationSelectionStore'
+import { hideNotice } from './stores/noticeStore'
 import AuthForm from './components/AuthForm'
 import WelcomeScreen from './components/WelcomeScreen'
+import LoadErrorScreen from './components/LoadErrorScreen'
 import Workspace from './components/app/Workspace'
 import './styles/index.css'
 
@@ -71,45 +77,18 @@ function App() {
   // to land after deleting the open item: the most-recent surviving sibling,
   // else the adjacent one, else the first remaining (else null).
   const { recordVisit: recordNavVisit, getRecentExisting } = useNavigationHistory()
-  const getPostDeletePageTarget = useCallback(
-    (remainingItems, deletedId, deletedIndex) =>
+  const pickAfterDelete = useMemo(() => {
+    const pickFor = (kind) => (remainingItems, deletedId, deletedIndex) =>
       pickPostDeleteTarget({
         history: { getRecentExisting },
-        kind: 'pages',
+        kind,
         remainingItems,
         deletedId,
         deletedIndex,
-      }),
-    [getRecentExisting],
-  )
-  const getPostDeleteSectionTarget = useCallback(
-    (remainingItems, deletedId, deletedIndex) =>
-      pickPostDeleteTarget({
-        history: { getRecentExisting },
-        kind: 'sections',
-        remainingItems,
-        deletedId,
-        deletedIndex,
-      }),
-    [getRecentExisting],
-  )
-  const getPostDeleteNotebookTarget = useCallback(
-    (remainingItems, deletedId, deletedIndex) =>
-      pickPostDeleteTarget({
-        history: { getRecentExisting },
-        kind: 'notebooks',
-        remainingItems,
-        deletedId,
-        deletedIndex,
-      }),
-    [getRecentExisting],
-  )
-  // Set when the user explicitly clicks a section, so the auto-open-first-page
-  // effect knows to act once that section's pages have loaded.
-  const autoOpenSectionRef = useRef(null)
-  const [autoOpenNonce, setAutoOpenNonce] = useState(0)
-
-  const { session, loading, message: authMessage, setMessage: setAuthMessage, signIn, signOut, userId } = useAuth()
+      })
+    return { page: pickFor('pages'), section: pickFor('sections'), notebook: pickFor('notebooks') }
+  }, [getRecentExisting])
+  const { session, loading, message: signInMessage, signIn, signOut, userId } = useAuth()
 
   const hydrateContentWithSignedUrls = useContentHydration(session)
 
@@ -121,13 +100,12 @@ function App() {
     setSettingsMode,
     settingsRow,
     settingsLoading,
+    reloadSettings,
     templateSaveStatus,
-    setTemplateSaveStatus,
     settingsContentVersion,
     templateContentRef,
-    message: settingsMessage,
-    setMessage: setSettingsMessage,
-    scheduleSettingsSave,
+    handleTemplateChange,
+    saveTemplateNow,
     setSportsScoresEnabled,
     openSettings,
     closeSettings,
@@ -138,15 +116,14 @@ function App() {
   const {
     notebooks,
     notebooksLoading,
+    notebooksLoadFailed,
     activeNotebookId,
     activeNotebook,
-    message: notebookMessage,
-    setMessage: setNotebookMessage,
     createNotebook,
     renameNotebook,
     deleteNotebook,
     reorderNotebooks,
-  } = useNotebooks(userId, getPostDeleteNotebookTarget)
+  } = useNotebooks(userId, pickAfterDelete.notebook)
 
   // Keep the boot splash up until BOTH auth and the initial notebooks fetch
   // resolve. Gating on auth alone tore the splash down before notebooks loaded,
@@ -157,21 +134,23 @@ function App() {
     sections,
     sectionsLoading,
     sectionsLoaded,
+    sectionsLoadFailed,
     activeSectionId,
-    message: sectionMessage,
-    setMessage: setSectionMessage,
     createSection,
     renameSection,
     deleteSection,
     moveSection,
     copySection,
     reorderSections,
-  } = useSections(userId, getPostDeleteSectionTarget)
+  } = useSections(userId, pickAfterDelete.section)
+  const bootLoadFailed = notebooksLoadFailed || sectionsLoadFailed
 
   const {
     pages,
     sectionPageCache,
     loadSectionPagesMeta,
+    refreshPageLists,
+    retryActivePage,
     activePageId,
     activePage,
     sectionDailySourcePage,
@@ -181,14 +160,12 @@ function App() {
     hasPendingSaves,
     dataLoading,
     dailySourceSaving,
-    message: pageMessage,
-    setMessage: setPageMessage,
     scheduleSave,
     handleTitleChange,
     createPage,
     reorderSectionPages,
     setDailySourcePage,
-    deletePage,
+    deleteActivePage,
     deletePages,
     draftConflict,
     resolveConflictWithServer,
@@ -198,7 +175,7 @@ function App() {
     handleResume,
     resumeSyncing,
     registerRemoteContentApplier,
-  } = usePages(userId, getPostDeletePageTarget)
+  } = usePages(userId, pickAfterDelete.page)
 
   const { session: editorSession, sessionKey, bumpSessionNonce } = useEditorSession({
     activePageId,
@@ -210,20 +187,6 @@ function App() {
     hydrateContentWithSignedUrls,
   })
 
-  // Broadcast a single message string to every feature hook's message channel.
-  // Defined here (before useNavigation) and memoized so nav can surface notices
-  // without re-attaching its hashchange listener every render.
-  const setMessage = useCallback(
-    (msg) => {
-      setAuthMessage(msg)
-      setNotebookMessage(msg)
-      setSectionMessage(msg)
-      setPageMessage(msg)
-      setSettingsMessage(msg)
-    },
-    [setAuthMessage, setNotebookMessage, setSectionMessage, setPageMessage, setSettingsMessage],
-  )
-
   const {
     pendingTarget,
     selectNavigationTarget,
@@ -232,50 +195,25 @@ function App() {
   } = useNavigation({
     session,
     notebooks,
-    notebooksLoading,
+    // After a failed load we don't know what exists, so keep waiting rather than
+    // treating your saved place as deleted.
+    notebooksLoading: notebooksLoading || notebooksLoadFailed,
     sections,
     sectionPageCache,
-    sectionsLoading,
+    sectionsLoading: sectionsLoading || sectionsLoadFailed,
     loadSectionPagesMeta,
     editorReady: editorSession.status === 'ready',
     flushSaveForPage,
     setDeepLinkFocusGuard: setDeepLinkFocusGuardValue,
-    setMessage,
   })
 
-  const message = authMessage || notebookMessage || sectionMessage || pageMessage || settingsMessage
-  const isSaving = hasPendingSaves || templateSaveStatus === 'Saving...'
-  const { confirmLeaveWhileSaving } = useSaveLifecycle({ isSaving, flushAllPendingSaves })
+  const isSaving = hasPendingSaves || templateSaveStatus !== SAVE_STATUS.SAVED
+  const saveEverythingNow = useCallback(() => {
+    flushAllPendingSaves()
+    void saveTemplateNow()
+  }, [flushAllPendingSaves, saveTemplateNow])
+  const { confirmLeaveWhileSaving } = useSaveLifecycle({ isSaving, saveEverythingNow })
   const activeSection = sections.find((section) => section.id === activeSectionId) ?? null
-
-  const [treeContextMenu, setTreeContextMenu] = useState({
-    open: false,
-    x: 0,
-    y: 0,
-    type: null,
-    item: null,
-  })
-  const [copyMoveModal, setCopyMoveModal] = useState({ open: false, action: null, section: null, destId: '' })
-
-  useEffect(() => {
-    if (!treeContextMenu.open) return
-    const handleMouseDown = (event) => {
-      if (!(event.target instanceof Element) || !event.target.closest('.tree-context-menu')) {
-        setTreeContextMenu((prev) => ({ ...prev, open: false }))
-      }
-    }
-    document.addEventListener('mousedown', handleMouseDown)
-    return () => document.removeEventListener('mousedown', handleMouseDown)
-  }, [treeContextMenu.open])
-
-  useEffect(() => {
-    if (!treeContextMenu.open) return
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') setTreeContextMenu((prev) => ({ ...prev, open: false }))
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [treeContextMenu.open])
 
   // Record visits so post-delete navigation can return to where you were.
   useEffect(() => {
@@ -288,56 +226,14 @@ function App() {
     if (activePageId) recordNavVisit('pages', activePageId)
   }, [activePageId, recordNavVisit])
 
-  // Auto-open a section's first page when the user clicks the section. Waits for
-  // the section's pages to load, then navigates to the first page — unless the
-  // currently-open page is already in that section (don't yank them away) or the
-  // section is empty (fall through to the contextual empty state).
+  // Load every section's page list once the sections are known.
+  const sectionIdsRef = useRef([])
   useEffect(() => {
-    const sectionId = autoOpenSectionRef.current
-    if (!sectionId) return
-    if (sectionId !== activeSectionId) return
-    const entry = getSectionPageEntry(sectionPageCache, sectionId)
-    if (entry.status !== SECTION_PAGE_STATUS.LOADED) return
-    autoOpenSectionRef.current = null
-    const activeInSection = entry.pages.some((page) => page.id === activePageId)
-    if (activeInSection) return
-    const firstPage = entry.pages[0]
-    if (!firstPage) return
-    selectNavigationTarget({
-      notebookId: activeNotebookId,
-      sectionId,
-      pageId: firstPage.id,
-    })
-  }, [
-    autoOpenNonce,
-    activeSectionId,
-    activePageId,
-    activeNotebookId,
-    sectionPageCache,
-    selectNavigationTarget,
-  ])
-
-  const handleCopyMoveConfirm = async () => {
-    const { action, section, destId } = copyMoveModal
-    if (!destId) return
-    setCopyMoveModal({ open: false, action: null, section: null, destId: '' })
-    if (action === 'move') {
-      const target =
-        section.id === activeSectionId
-          ? {
-              notebookId: destId,
-              sectionId: section.id,
-              pageId: activePageId,
-            }
-          : { notebookId: destId }
-      const moved = await moveSection(section, destId)
-      if (moved) {
-        selectNavigationTarget(target)
-      }
-    } else {
-      await copySection(section, destId, session)
-    }
-  }
+    sectionIdsRef.current = sections.map((section) => section.id)
+  }, [sections])
+  useEffect(() => {
+    if (sectionsLoaded) void refreshPageLists(sectionIdsRef.current)
+  }, [sectionsLoaded, refreshPageLists])
 
   const handleAppPointerDownCapture = useCallback(
     (event) => {
@@ -362,11 +258,11 @@ function App() {
   )
   const handleAppPointerUpCapture = useCallback(
     (event) => {
-      // Tapping a toolbar button must not clear the armed deep-link selection —
+      // Tapping a toolbar button or a picker must not clear the armed deep-link selection —
       // a real mouse selection survives toolbar clicks too, so this lets you apply
       // Bold, then Strike, then Highlight to the same landed line.
       const eventTarget = event.target
-      if (eventTarget instanceof Element && eventTarget.closest('.toolbar')) {
+      if (eventTarget instanceof Element && eventTarget.closest('.toolbar, .popover, .popover-backdrop')) {
         pointerGestureRef.current = null
         return
       }
@@ -417,16 +313,13 @@ function App() {
   )
   const uploadImageRef = useRef(null)
 
-  const { editor, suppressFocusRef } = useEditorSetup({
-    authSession: session,
+  const { editor, editorMatchesSession, editorHasContent, suppressFocusRef } = useEditorSetup({
     editorSession,
     sessionKey,
     scheduleSave,
-    scheduleSettingsSave,
+    onTemplateChange: handleTemplateChange,
     pendingEditTapRef,
-    touchNavigationGuardRef,
     touchNavigationGuard,
-    setTouchNavigationGuard,
     onNavigateHash: handleInternalHashNavigate,
     uploadImageRef,
     deepLinkFocusGuard,
@@ -442,9 +335,7 @@ function App() {
     register: registerRemoteContentApplier,
   })
 
-  const finalUploadImageAndInsert = useImageUpload(session, editor, setMessage)
-
-  useActivityTracking({ userId, activePage, editor })
+  const finalUploadImageAndInsert = useImageUpload(userId, editor)
 
   useEffect(() => {
     uploadImageRef.current = finalUploadImageAndInsert
@@ -478,10 +369,16 @@ function App() {
     })
   }, [editor, suppressFocusRef, setTouchNavigationGuardValue])
 
+  // Android's Back button steps out of Settings instead of changing the page
+  // behind it. Following a link to a page closes Settings too.
+  useCloseOnBack(settingsMode === 'hub', closeSettings)
+  useCloseOnBack(settingsMode === 'daily-template', backToSettingsHub)
   useEffect(() => {
-    if (settingsMode !== 'daily-template') return
-    setTemplateSaveStatus('Saved')
-  }, [settingsMode, setTemplateSaveStatus])
+    if (!settingsMode) return undefined
+    const close = () => setSettingsMode(null)
+    window.addEventListener('hashchange', close)
+    return () => window.removeEventListener('hashchange', close)
+  }, [settingsMode, setSettingsMode])
 
   // Tear down the boot splash (baked into index.html) once auth resolves. The
   // error boundary and an inline failsafe timeout also remove it, so this is
@@ -494,81 +391,101 @@ function App() {
 
   // On returning to the foreground / regaining network: resubscribe realtime
   // and refetch the active page so a change made on another device shows up.
-  useResumeRefresh(handleResume)
+  // Refresh the page lists too, so pages added somewhere else appear.
+  const handleAppResume = useCallback(() => {
+    void handleResume()
+    void refreshPageLists(sectionIdsRef.current)
+  }, [handleResume, refreshPageLists])
+  useResumeRefresh(handleAppResume)
 
   const handleSignOut = async () => {
-    if (!confirmLeaveWhileSaving()) return
-    await signOut()
+    if (!(await confirmLeaveWhileSaving())) return
+    if (!(await signOut())) return
     clearNavHierarchyCache()
-    setMessage('')
+    hideNotice()
     clearSelection()
     setSettingsMode(null)
     setTouchNavigationGuardValue(false)
     setDeepLinkFocusGuardValue(false)
   }
 
-  const handleNotebookSelect = (nextNotebookId) => {
-    if (settingsMode) {
-      setSettingsMode(null)
-    }
-    primeTouchNavigationGuard()
-    selectNavigationTarget({ notebookId: nextNotebookId })
-  }
-
-  const handleSectionSelect = (target) => {
-    if (settingsMode) {
-      setSettingsMode(null)
-    }
+  const goTo = (target) => {
+    if (settingsMode) setSettingsMode(null)
     primeTouchNavigationGuard()
     selectNavigationTarget(target)
-    // Arm auto-open of this section's first page (resolved once its pages load).
-    if (target?.sectionId) {
-      autoOpenSectionRef.current = target.sectionId
-      setAutoOpenNonce((n) => n + 1)
-    }
-    // Close the drawer on mobile so tapping a section lands on the opened page.
-    if (isMobileViewport) {
-      setMobileSidebarOpen(false)
-    }
+    if (isMobileViewport) setMobileSidebarOpen(false)
   }
 
-  const handlePageSelect = (target) => {
-    if (settingsMode) {
-      setSettingsMode(null)
+  // Open a notebook or section at the page you last had open there.
+  const openLastPageIn = (target) =>
+    goTo(landingTarget(target, { sections, sectionPageCache, getRecentExisting }))
+
+  // Put the cursor in the page's title as soon as the page is open.
+  const goToTitle = (page, section) => {
+    useEditorUIStore.getState().setTitleFocusPageId(page.id)
+    goTo({ notebookId: section.notebook_id, sectionId: section.id, pageId: page.id })
+  }
+
+  const handleCreateNotebook = async () => {
+    const created = await createNotebook(session)
+    if (created) goTo({ notebookId: created.id })
+  }
+
+  const creatingPageRef = useRef(false)
+  const handleCreatePage = async (section = activeSection) => {
+    // Ignore a second tap while the first page is still being created.
+    if (!section || creatingPageRef.current) return
+    creatingPageRef.current = true
+    const created = await createPage(session, section.id)
+    creatingPageRef.current = false
+    if (created) goToTitle(created, section)
+  }
+
+  const handleCreateSection = async (notebookId = activeNotebookId) => {
+    const created = await createSection(session, notebookId)
+    if (created) goTo({ notebookId, sectionId: created.id })
+  }
+
+  const handleRenamePage = (page) => {
+    const section = sections.find((item) => item.id === page.section_id)
+    if (section) goToTitle(page, section)
+  }
+
+  // Gives back true if it worked.
+  const handleMoveSection = async (section, destNotebookId) => {
+    const moved = await moveSection(section, destNotebookId)
+    // Your open page moved with it, so follow it there.
+    if (moved && section.id === activeSectionId) {
+      selectNavigationTarget({
+        notebookId: destNotebookId,
+        sectionId: section.id,
+        pageId: activePageId,
+      })
     }
-    primeTouchNavigationGuard()
-    selectNavigationTarget(target)
-    if (isMobileViewport) {
-      setMobileSidebarOpen(false)
-    }
+    return moved
   }
 
-  const handleCreatePage = () => {
-    if (settingsMode) {
-      setSettingsMode(null)
-    }
-    primeTouchNavigationGuard()
-    if (isMobileViewport) {
-      setMobileSidebarOpen(false)
-    }
-    createPage(session, activeSectionId)
-  }
+  const sidebarMenus = useSidebarMenus({
+    notebooks,
+    onNewPage: handleCreatePage,
+    onNewSection: handleCreateSection,
+    onRenameNotebook: renameNotebook,
+    onRenameSection: renameSection,
+    onRenamePage: handleRenamePage,
+    onDeleteNotebook: deleteNotebook,
+    onDeleteSection: deleteSection,
+    onDeletePages: deletePages,
+    onCopySection: (section, destNotebookId) => copySection(section, destNotebookId, session),
+    onMoveSection: handleMoveSection,
+  })
 
-  const handleOpenTreeContextMenu = (event, type, item) => {
-    event.preventDefault()
-    setTreeContextMenu({ open: true, x: event.clientX, y: event.clientY, type, item })
-  }
-
-  const closeTreeContextMenu = () => {
-    setTreeContextMenu((prev) => ({ ...prev, open: false }))
-  }
-
-  const openCopyMoveModal = (action) => {
-    setCopyMoveModal({ open: true, action, section: treeContextMenu.item, destId: '' })
-  }
-
-  const closeCopyMoveModal = () => {
-    setCopyMoveModal({ open: false, action: null, section: null, destId: '' })
+  // Enter or Down in the title moves on to the page's text.
+  const handleTitleDone = () => {
+    if (!editor || editorLocked || resumeSyncing) return
+    suppressFocusRef.current = false
+    setTouchNavigationGuardValue(false)
+    editor.setEditable(true, false)
+    editor.commands.focus('start')
   }
 
   const isSettingsHub = settingsMode === 'hub'
@@ -592,18 +509,27 @@ function App() {
     (pendingTarget && navigationRequiresEditorTransition && editorSession.status !== 'ready') ||
     editorSession.status === 'loading'
   const hasEditorTarget =
-    Boolean(activePage) ||
-    Boolean(activePageId) ||
-    navigationRequiresEditorTransition ||
-    dataLoading
+    !activePage?.loadFailed &&
+    (Boolean(activePage) ||
+      Boolean(activePageId) ||
+      navigationRequiresEditorTransition ||
+      dataLoading)
+  // True until the editor really holds the open page. The title box and toolbar
+  // stay locked meanwhile, so an edit can't land on the page you just left.
+  const editorLocked =
+    editorSession.status !== 'ready' ||
+    !editorMatchesSession ||
+    editorSession.pageId !== activePageId ||
+    editorTransitioning
   // A deep-link block jump owns scroll; scroll restoration must defer to it.
   const deepLinkActive = Boolean(pendingTarget?.blockId)
   // Contextual empty state: match the message to where the user actually is.
   const editorEmptyState = (() => {
+    if (activePage?.loadFailed) return { kind: 'error', onRetry: retryActivePage }
     if (activeSectionId) {
       const entry = getSectionPageEntry(sectionPageCache, activeSectionId)
       if (entry.status === SECTION_PAGE_STATUS.LOADED && entry.pages.length === 0) {
-        return { kind: 'section', onCreatePage: handleCreatePage }
+        return { kind: 'section', onCreatePage: () => handleCreatePage() }
       }
     }
     if (
@@ -612,27 +538,26 @@ function App() {
     ) {
       return {
         kind: 'notebook',
-        onCreateSection: () => createSection(session, activeNotebookId),
+        onCreateSection: () => handleCreateSection(),
       }
     }
     return { kind: 'none' }
   })()
-  const breadcrumbNotebookTitle = activeNotebook?.title
-  const breadcrumbSectionTitle = settingsMode ? 'Settings' : activeSection?.title
-  const breadcrumbPageTitle = isSettingsHub
-    ? 'Settings'
-    : isTemplateEditing
-      ? 'Daily Template'
-      : titleDraft || activePage?.title
-  const mobileBreadcrumbTitle = isSettingsHub
-    ? 'Settings'
-    : isTemplateEditing
-      ? 'Daily Template'
-      : titleDraft || activePage?.title || activeSection?.title || activeNotebook?.title || 'Life Tracker'
+  const breadcrumb = (
+    settingsMode
+      ? ['Settings', isTemplateEditing && 'Daily Template']
+      : [activeNotebook?.title, activeSection?.title, titleDraft || activePage?.title]
+  ).filter(Boolean)
+
+  // Name the browser tab after what's open.
+  const tabTitle = [session && breadcrumb.at(-1), 'Life Tracker'].filter(Boolean).join(' \u00b7 ')
+  useEffect(() => {
+    document.title = tabTitle
+  }, [tabTitle])
 
   if (missingEnv) {
     return (
-      <div className="app">
+      <div className="app-page">
         <h1>Life Tracker</h1>
         <div className="card">
           <p>Missing Supabase environment variables.</p>
@@ -657,11 +582,15 @@ function App() {
   }
 
   if (!session) {
-    return <AuthForm onSignIn={signIn} message={message} />
+    return <AuthForm onSignIn={signIn} message={signInMessage} />
+  }
+
+  if (bootLoadFailed) {
+    return <LoadErrorScreen />
   }
 
   if (notebooks.length === 0) {
-    return <WelcomeScreen session={session} onCreateNotebook={() => createNotebook(session)} onSignOut={handleSignOut} />
+    return <WelcomeScreen session={session} onCreateNotebook={handleCreateNotebook} onSignOut={handleSignOut} />
   }
 
   const interactionHandlers = {
@@ -671,10 +600,7 @@ function App() {
     onKeyDownCapture: handleAppKeyDownCapture,
   }
   const headerProps = {
-    notebookTitle: breadcrumbNotebookTitle,
-    sectionTitle: isTemplateEditing ? 'Settings' : settingsMode ? null : breadcrumbSectionTitle,
-    pageTitle: breadcrumbPageTitle,
-    mobileTitle: mobileBreadcrumbTitle,
+    breadcrumb,
     settingsActive: Boolean(settingsMode),
     sidebarOpen: isSidebarOpen,
     onToggleSidebar: handleToggleSidebar,
@@ -705,17 +631,18 @@ function App() {
     compactBadges,
     isMobileViewport,
     mobileSidebarOpen,
-    contextMenuOpen: treeContextMenu.open,
-    onSelectNotebook: handleNotebookSelect,
-    onSelectSection: handleSectionSelect,
-    onSelectPage: handlePageSelect,
-    onCreateNotebook: () => createNotebook(session),
-    onCreateSection: () => createSection(session, activeNotebookId),
+    contextMenuOpen: sidebarMenus.menuOpen,
+    onSelectNotebook: openLastPageIn,
+    onSelectSection: openLastPageIn,
+    onSelectPage: goTo,
+    onCreateNotebook: handleCreateNotebook,
+    onCreateSection: handleCreateSection,
     onCreatePage: handleCreatePage,
+    onDeletePages: deletePages,
     onReorderNotebooks: reorderNotebooks,
     onReorderSections: reorderSections,
     onReorderPages: reorderSectionPages,
-    onOpenContextMenu: handleOpenTreeContextMenu,
+    onOpenContextMenu: sidebarMenus.openMenu,
     onLoadSectionPages: loadSectionPagesMeta,
   }
   const settings = {
@@ -725,7 +652,9 @@ function App() {
     hubProps: {
       onEditDailyTemplate: openDailyTemplate,
       onBackToPages: closeSettings,
-      loading: settingsLoading,
+      loading: settingsLoading && !settingsRow,
+      loadFailed: !settingsRow,
+      onRetry: reloadSettings,
       // Missing row or null column means enabled — matches the column default
       // and the edge function's own reading of it.
       sportsScoresEnabled: settingsRow?.sports_scores_enabled ?? true,
@@ -734,47 +663,47 @@ function App() {
   }
   const templateEditorProps = {
     editor,
-    editorLocked: editorSession.status !== 'ready',
+    editorLocked: editorSession.status !== 'ready' || !editorMatchesSession,
+    showSkeleton: !editorHasContent,
     title: 'Daily Template',
     onTitleChange: () => {},
     onDelete: () => {},
     saveStatus: templateSaveStatus,
     onImageUpload: finalUploadImageAndInsert,
     hasEditorTarget: true,
-    message,
     notebookId: activeNotebookId,
     sectionId: activeSectionId,
     pageId: activePageId,
-    onNavigateHash: handleInternalHashNavigate,
     allPages: pages,
     userId,
     titleReadOnly: true,
     showDelete: false,
+    isMobileViewport,
     headerActions: (
       <button type="button" className="ghost" onClick={() => backToSettingsHub()}>
-        Back to Settings
+        Done
       </button>
     ),
     showAiDaily: false,
   }
   const primaryEditorProps = {
     editor,
-    editorLocked: editorSession.status !== 'ready' || editorTransitioning,
+    editorLocked,
+    showSkeleton: !editorHasContent,
     title: titleDraft,
     onTitleChange: (value) => handleTitleChange(value, editor),
+    onTitleDone: handleTitleDone,
     // Read-only while the resume check pulls in edits from other devices.
     titleReadOnly: resumeSyncing,
-    onDelete: deletePage,
+    onDelete: deleteActivePage,
     saveStatus,
     onImageUpload: finalUploadImageAndInsert,
     hasEditorTarget: hasEditorTarget,
     editorTransitioning,
-    message,
     notebookId: activeNotebookId,
     sectionId: activeSectionId,
     pageId: activePageId,
     restorePageId: editorSession.pageId,
-    onNavigateHash: handleInternalHashNavigate,
     allPages: pages,
     dailySourcePage: sectionDailySourcePage,
     loadPageContentById,
@@ -782,46 +711,9 @@ function App() {
     dailySourceSaving,
     userId,
     deepLinkActive,
+    isMobileViewport,
     emptyState: editorEmptyState,
     onAddCustomWord: addCustomWord,
-  }
-  const treeContextMenuProps = {
-    menu: treeContextMenu,
-    onRename: () => {
-      closeTreeContextMenu()
-      if (treeContextMenu.type === 'notebook') {
-        renameNotebook(treeContextMenu.item)
-      } else if (treeContextMenu.type === 'section') {
-        renameSection(treeContextMenu.item)
-      }
-    },
-    onDelete: () => {
-      closeTreeContextMenu()
-      if (treeContextMenu.type === 'notebook') {
-        deleteNotebook(treeContextMenu.item)
-      } else if (treeContextMenu.type === 'section') {
-        deleteSection(treeContextMenu.item)
-      } else if (treeContextMenu.type === 'page') {
-        deletePage(treeContextMenu.item)
-      } else if (treeContextMenu.type === 'pages') {
-        deletePages(treeContextMenu.item)
-      }
-    },
-    onCopy: () => {
-      closeTreeContextMenu()
-      openCopyMoveModal('copy')
-    },
-    onMove: () => {
-      closeTreeContextMenu()
-      openCopyMoveModal('move')
-    },
-  }
-  const copyMoveModalProps = {
-    modal: copyMoveModal,
-    notebooks,
-    onDestChange: (destId) => setCopyMoveModal((previous) => ({ ...previous, destId })),
-    onClose: closeCopyMoveModal,
-    onConfirm: handleCopyMoveConfirm,
   }
   const conflictModalProps = {
     conflict: draftConflict,
@@ -843,11 +735,10 @@ function App() {
       layout={layout}
       navigationTreeProps={navigationTreeProps}
       settings={settings}
-      editorKey={sessionKey}
       templateEditorProps={templateEditorProps}
       primaryEditorProps={primaryEditorProps}
-      treeContextMenuProps={treeContextMenuProps}
-      copyMoveModalProps={copyMoveModalProps}
+      treeContextMenuProps={sidebarMenus.menuProps}
+      copyMoveModalProps={sidebarMenus.copyMoveProps}
       conflictModalProps={conflictModalProps}
     />
   )

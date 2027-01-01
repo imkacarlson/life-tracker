@@ -1,69 +1,44 @@
-import { useCallback, useRef, useState } from 'react'
-import {
-  PointerSensor,
-  KeyboardSensor,
-  useSensor,
-  useSensors,
-} from '@dnd-kit/core'
-import { getSectionPageEntry } from '../utils/sectionPages'
-import { canReorder, reorderById, reindexSortOrder } from '../utils/sidebarReorder'
+import { useState } from 'react'
+import { PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
+import { getSectionPages } from '../utils/sectionPages'
+import { canReorder, findRowAt, reorderById } from '../utils/sidebarReorder'
 
-const VERTICAL_KEYBOARD_DIRECTIONS = {
-  ArrowDown: 1,
-  ArrowRight: 1,
-  ArrowUp: -1,
-  ArrowLeft: -1,
+// Pick the place to drop among the rows that can trade places with the dragged
+// one: notebooks with notebooks, and sections or pages with their own siblings.
+const findDropTarget = ({ active, droppableContainers, droppableRects, pointerCoordinates }) => {
+  if (!pointerCoordinates) return []
+  const rows = droppableContainers
+    .filter((container) => canReorder(active.data.current, container.data.current))
+    .map((container) => ({ id: container.id, rect: droppableRects.get(container.id) }))
+    .filter((row) => row.rect)
+    .map(({ id, rect }) => ({ id, top: rect.top, bottom: rect.bottom }))
+  const id = findRowAt(pointerCoordinates.y, rows)
+  return id ? [{ id }] : []
 }
 
-function getCurrentCoordinates(context, currentCoordinates) {
-  if (currentCoordinates) return currentCoordinates
-  const collisionRect = context.collisionRect
-  return collisionRect ? { x: collisionRect.left, y: collisionRect.top } : undefined
-}
+// Scroll gently, and only when you are right at the top or bottom of the list.
+const autoScroll = { threshold: { x: 0, y: 0.1 }, acceleration: 5 }
 
-function treeKeyboardCoordinates(event, { context, currentCoordinates }, onKeyboardMove) {
-  const direction = VERTICAL_KEYBOARD_DIRECTIONS[event.code]
-  if (!direction) return undefined
-
-  event.preventDefault()
-
-  const activeId = context.active?.id
-  const activeData = context.active?.data?.current
-  if (activeId && activeData && onKeyboardMove?.(activeId, activeData, direction)) {
-    return getCurrentCoordinates(context, currentCoordinates)
-  }
-
-  const items = context.active?.data?.current?.sortable?.items
-  if (!activeId || !Array.isArray(items)) return undefined
-
-  const activeIndex = items.indexOf(activeId)
-  const nextId = items[activeIndex + direction]
-  if (!nextId) return undefined
-
-  const nextRect = context.droppableRects.get(nextId)
-  if (!nextRect) return undefined
-
-  return {
-    x: nextRect.left,
-    y: nextRect.top,
-  }
+// What a screen reader says while you drag.
+const labelOf = (item) => item?.data.current?.label ?? 'item'
+const accessibility = {
+  screenReaderInstructions: { draggable: 'Press the up or down arrow key to move this item.' },
+  announcements: {
+    onDragStart: ({ active }) => `Picked up ${labelOf(active)}.`,
+    onDragOver: ({ active, over }) =>
+      over ? `${labelOf(active)} is at the place of ${labelOf(over)}.` : undefined,
+    onDragEnd: ({ active }) => `Dropped ${labelOf(active)}.`,
+    onDragCancel: ({ active }) => `${labelOf(active)} was put back.`,
+  },
 }
 
 /**
- * Owns the @dnd-kit wiring for the sidebar tree: sensors, the active-row state
- * used to render the drag overlay, and the drag start/end handlers.
+ * Rearranging the sidebar, by dragging a row's handle or with the arrow keys
+ * while the handle has focus. Nothing is saved until you let go, and Escape puts
+ * the row back.
  *
- * onDragEnd reads the dragged/target `data` payloads, enforces "reorder within
- * the same parent only" via canReorder, computes the reordered sibling group
- * with reorderById, and dispatches to the matching reorder callback.
- *
- * @param {object} params
- * @param {Array} params.notebooks
- * @param {Array} params.sections - the global sections array (all notebooks)
- * @param {object} params.sectionPageCache
- * @param {(next: Array) => void} params.onReorderNotebooks
- * @param {(notebookId: string, next: Array) => void} params.onReorderSections
- * @param {(sectionId: string, next: Array) => void} params.onReorderPages
+ * `contextProps` go on DndContext. `draggedItem` is the row in your hand, and
+ * `moveByOne(item, direction)` moves a row one place up (-1) or down (1).
  */
 export function useSidebarDnd({
   notebooks,
@@ -73,168 +48,46 @@ export function useSidebarDnd({
   onReorderSections,
   onReorderPages,
 }) {
-  // The row currently being dragged — { id, type, label } — for the DragOverlay.
-  const [activeItem, setActiveItem] = useState(null)
-  const lastDragOverReorderRef = useRef(null)
-  const latestRef = useRef({
-    notebooks,
-    sections,
-    sectionPageCache,
-    onReorderNotebooks,
-    onReorderSections,
-    onReorderPages,
-  })
-  // eslint-disable-next-line react-hooks/refs -- latest-value ref so dnd-kit handlers avoid stale closures
-  latestRef.current = {
-    notebooks,
-    sections,
-    sectionPageCache,
-    onReorderNotebooks,
-    onReorderSections,
-    onReorderPages,
+  const [draggedItem, setDraggedItem] = useState(null)
+  // Moving a few pixels first keeps a plain click or tap from starting a drag.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+
+  const getSiblings = ({ type, parentId }) => {
+    if (type === 'notebook') return notebooks
+    if (type === 'section') return sections.filter((section) => section.notebook_id === parentId)
+    return getSectionPages(sectionPageCache, parentId)
   }
 
-  const onDragStart = useCallback((event) => {
-    lastDragOverReorderRef.current = null
-    const data = event.active?.data?.current
-    if (!data) return
-    setActiveItem({ id: event.active.id, type: data.type, label: data.label ?? '' })
-  }, [])
+  const moveToPlaceOf = (item, overId) => {
+    const siblings = getSiblings(item)
+    const next = reorderById(siblings, item.id, overId)
+    if (next === siblings) return
+    if (item.type === 'notebook') onReorderNotebooks(next)
+    if (item.type === 'section') onReorderSections(item.parentId, next)
+    if (item.type === 'page') onReorderPages(item.parentId, next)
+  }
 
-  const reorderFromDragEvent = useCallback(
-    (event) => {
-      const { active, over } = event
-      if (!over || active.id === over.id) return false
-
-      const activeData = active.data?.current
-      const overData = over.data?.current
-      if (!canReorder(activeData, overData)) return false
-
-      if (activeData.type === 'notebook') {
-        const next = reorderById(notebooks, active.id, over.id)
-        if (next !== notebooks) onReorderNotebooks?.(next)
-        return next !== notebooks
-      }
-
-      if (activeData.type === 'section') {
-        const notebookId = activeData.parentId
-        const group = sections.filter((section) => section.notebook_id === notebookId)
-        const next = reorderById(group, active.id, over.id)
-        if (next !== group) onReorderSections?.(notebookId, next)
-        return next !== group
-      }
-
-      if (activeData.type === 'page') {
-        const sectionId = activeData.parentId
-        const group = getSectionPageEntry(sectionPageCache, sectionId).pages
-        const next = reorderById(group, active.id, over.id)
-        if (next !== group) onReorderPages?.(sectionId, next)
-        return next !== group
-      }
-
-      return false
-    },
-    [notebooks, sections, sectionPageCache, onReorderNotebooks, onReorderSections, onReorderPages],
-  )
-
-  const reorderKeyboardItem = useCallback(
-    (id, data, direction) => {
-      if (!id || !data || !direction) return false
-      const latest = latestRef.current
-
-      if (data.type === 'notebook') {
-        const index = latest.notebooks.findIndex((item) => item.id === id)
-        const over = latest.notebooks[index + direction]
-        if (!over) return false
-        const next = reindexSortOrder(reorderById(latest.notebooks, id, over.id))
-        if (next !== latest.notebooks) latest.onReorderNotebooks?.(next)
-        return next !== latest.notebooks
-      }
-
-      if (data.type === 'section') {
-        const notebookId = data.parentId
-        const group = latest.sections.filter((section) => section.notebook_id === notebookId)
-        const index = group.findIndex((item) => item.id === id)
-        const over = group[index + direction]
-        if (!over) return false
-        const next = reindexSortOrder(reorderById(group, id, over.id))
-        if (next !== group) latest.onReorderSections?.(notebookId, next)
-        return next !== group
-      }
-
-      if (data.type === 'page') {
-        const sectionId = data.parentId
-        const group = getSectionPageEntry(latest.sectionPageCache, sectionId).pages
-        const index = group.findIndex((item) => item.id === id)
-        const over = group[index + direction]
-        if (!over) return false
-        const next = reindexSortOrder(reorderById(group, id, over.id))
-        if (next !== group) latest.onReorderPages?.(sectionId, next)
-        return next !== group
-      }
-
-      return false
-    },
-    [],
-  )
-
-  const keyboardCoordinateGetter = useCallback(
-    (event, args) => treeKeyboardCoordinates(event, args, reorderKeyboardItem),
-    [reorderKeyboardItem],
-  )
-
-  const sensors = useSensors(
-    // PointerSensor covers mouse + touch via pointer events. A small activation
-    // distance prevents an accidental tap/scroll from starting a drag.
-    useSensor(PointerSensor, {
-      activationConstraint: { distance: 6 },
-    }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: keyboardCoordinateGetter,
-    }),
-  )
-
-  const onDragOver = useCallback(
-    (event) => {
-      if (!event.over || event.active.id === event.over.id) return
-
-      // Keyboard sorting in nested, variable-height rows is more stable when
-      // the list reorders as the active item moves over each sibling.
-      const reorderKey = `${event.active.id}:${event.over.id}`
-      if (lastDragOverReorderRef.current === reorderKey) return
-      if (reorderFromDragEvent(event)) {
-        lastDragOverReorderRef.current = reorderKey
-      }
-    },
-    [reorderFromDragEvent],
-  )
-
-  const onDragEnd = useCallback(
-    (event) => {
-      setActiveItem(null)
-      const reorderKey = event.over ? `${event.active.id}:${event.over.id}` : null
-      if (reorderKey && lastDragOverReorderRef.current === reorderKey) {
-        lastDragOverReorderRef.current = null
-        return
-      }
-      lastDragOverReorderRef.current = null
-      reorderFromDragEvent(event)
-    },
-    [reorderFromDragEvent],
-  )
-
-  const onDragCancel = useCallback(() => {
-    lastDragOverReorderRef.current = null
-    setActiveItem(null)
-  }, [])
+  const moveByOne = (item, direction) => {
+    const siblings = getSiblings(item)
+    const index = siblings.findIndex((sibling) => sibling.id === item.id)
+    const neighbor = siblings[index + direction]
+    if (neighbor) moveToPlaceOf(item, neighbor.id)
+  }
 
   return {
-    sensors,
-    activeItem,
-    onDragStart,
-    onDragOver,
-    onDragEnd,
-    onDragCancel,
-    onKeyboardMove: reorderKeyboardItem,
+    draggedItem,
+    moveByOne,
+    contextProps: {
+      sensors,
+      accessibility,
+      autoScroll,
+      collisionDetection: findDropTarget,
+      onDragStart: ({ active }) => setDraggedItem(active.data.current),
+      onDragCancel: () => setDraggedItem(null),
+      onDragEnd: ({ active, over }) => {
+        setDraggedItem(null)
+        if (over) moveToPlaceOf(active.data.current, over.id)
+      },
+    },
   }
 }

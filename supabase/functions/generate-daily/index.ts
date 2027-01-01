@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts"
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
-import { anthropicOutputConfig, extractAnthropicText } from '../_shared/anthropicText.ts'
+import { extractAnthropicText } from '../_shared/anthropicText.ts'
 import {
   buildDaily,
   buildTrackerContext,
@@ -14,56 +14,41 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-const PROVIDERS: Record<string, {
-  url: string
-  buildRequest: (model: string, systemPrompt: string, userMessage: string, apiKey: string) => { headers: Record<string, string>, body: string }
-  extractResponse: (data: any) => string
-}> = {
-  anthropic: {
-    url: 'https://api.anthropic.com/v1/messages',
-    buildRequest: (model, systemPrompt, userMessage, apiKey) => ({
+const MODEL = 'claude-sonnet-5-5'
+
+// Returns '' if Claude can't be reached or answers with an error. The task list
+// is built from the tracker's dates either way, so that only costs nicer wording.
+async function askClaude(system: string, userMessage: string): Promise<string> {
+  try {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': apiKey,
+        'x-api-key': Deno.env.get('ANTHROPIC_API_KEY') ?? '',
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model,
-        ...anthropicOutputConfig(model),
-        system: systemPrompt,
+        model: MODEL,
+        // Thinking and the answer share this limit. At 4096 a long think cut the
+        // JSON off mid-answer, so leave plenty of room.
+        max_tokens: 16000,
+        output_config: { effort: 'low' },
+        system,
         messages: [{ role: 'user', content: userMessage }],
       }),
-    }),
-    extractResponse: extractAnthropicText,
-  },
-  openai: {
-    url: 'https://api.openai.com/v1/chat/completions',
-    buildRequest: (model, systemPrompt, userMessage, apiKey) => ({
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userMessage },
-        ],
-      }),
-    }),
-    extractResponse: (data) => data.choices?.[0]?.message?.content ?? '',
-  },
-  google: {
-    url: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
-    buildRequest: (model, systemPrompt, userMessage, _apiKey) => ({
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ parts: [{ text: userMessage }] }],
-      }),
-    }),
-    extractResponse: (data) => data.candidates?.[0]?.content?.parts?.[0]?.text ?? '',
-  },
+      // Supabase stops the function at 150 seconds. Give up before that.
+      signal: AbortSignal.timeout(100_000),
+    })
+    const data = await response.json()
+    if (!response.ok) {
+      console.error('Claude API error:', JSON.stringify(data))
+      return ''
+    }
+    return extractAnthropicText(data)
+  } catch (err) {
+    console.error('Claude API request failed:', err)
+    return ''
+  }
 }
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -97,22 +82,9 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { provider, model, trackerPages, today, dayOfWeek } = await req.json()
-
-    const providerConfig = PROVIDERS[provider]
-    if (!providerConfig) {
-      return jsonResponse({ error: `Unknown provider: ${provider}` }, 400)
-    }
-
-    const apiKeyEnvMap: Record<string, string> = {
-      anthropic: 'ANTHROPIC_API_KEY',
-      openai: 'OPENAI_API_KEY',
-      google: 'GOOGLE_API_KEY',
-    }
-
-    const apiKey = Deno.env.get(apiKeyEnvMap[provider])
-    if (!apiKey) {
-      return jsonResponse({ error: `No API key configured for ${provider}` }, 500)
+    const { trackerPages, today, dayOfWeek } = await req.json()
+    if (!Array.isArray(trackerPages) || !/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+      return jsonResponse({ error: 'Bad request' }, 400)
     }
 
     const { markdown, cidToBlockId, cidToText, candidates, highlightedCids } =
@@ -124,7 +96,6 @@ Deno.serve(async (req) => {
       return jsonResponse({
         asap: [],
         fyi: [],
-        rawText: '',
         warning: null,
       })
     }
@@ -177,23 +148,7 @@ Respond with ONLY the JSON object.`
       candidateLines.length ? candidateLines.join('\n') : '(none)',
     ].join('\n')
 
-    let fetchUrl = providerConfig.url
-    if (provider === 'google') {
-      fetchUrl = fetchUrl.replace('{model}', model) + `?key=${apiKey}`
-    }
-
-    const { headers, body } = providerConfig.buildRequest(model, systemPrompt, userMessage, apiKey)
-
-    const response = await fetch(fetchUrl, { method: 'POST', headers, body })
-    const data = await response.json()
-
-    if (!response.ok) {
-      console.error('LLM API error:', JSON.stringify(data))
-      return jsonResponse({ error: 'LLM API error. Check edge function logs for details.' }, 502)
-    }
-
-    const rawText = providerConfig.extractResponse(data)
-    const parsed = parseDateResolutions(rawText)
+    const parsed = parseDateResolutions(await askClaude(systemPrompt, userMessage))
 
     // The deterministic candidates decide the list; the AI only resolves a
     // plain-language year, phrases each task, and can additively flag a
@@ -208,23 +163,12 @@ Respond with ONLY the JSON object.`
       today,
     )
 
-    // Surface any additively-flagged items (informational), plus a note when the
-    // AI response wasn't the expected JSON object (so phrasing/year-resolution
-    // may be missing, though the deterministic list is intact).
-    const warningParts: string[] = [...feedback]
+    const warnings = [...feedback]
     if (parsed.format !== 'resolved') {
-      warningParts.push(
-        'FYI: AI response did not follow the expected format. Task phrasing may be incomplete.',
-      )
+      warnings.push('The AI didn\u2019t answer, so these tasks are worded as they are in your tracker.')
     }
-    const warning = warningParts.length ? warningParts.join('\n') : null
 
-    return jsonResponse({
-      asap,
-      fyi,
-      rawText,
-      warning,
-    })
+    return jsonResponse({ asap, fyi, warning: warnings.length ? warnings.join('\n') : null })
   } catch (err) {
     console.error('generate-daily error:', err)
     return jsonResponse({ error: 'Internal error processing daily generation request.' }, 500)

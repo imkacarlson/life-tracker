@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCloseOnBack } from '../../../hooks/useCloseOnBack'
 import {
   readStoredSidebarCollapsed,
   readStoredSidebarWidth,
@@ -72,8 +73,12 @@ export function useSidebarLayout() {
     return () => window.removeEventListener('hashchange', handleHashChange)
   }, [isMobileViewport])
 
+  useCloseOnBack(mobileSidebarOpen, () => setMobileSidebarOpen(false))
+
   const handleToggleSidebar = useCallback(() => {
     if (isMobileViewport) {
+      // Put the keyboard away so it doesn't cover the drawer.
+      document.activeElement?.blur?.()
       setMobileSidebarOpen((previous) => !previous)
       return
     }

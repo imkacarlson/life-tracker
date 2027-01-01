@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../lib/supabase'
+import { askForText, askToConfirm } from '../stores/dialogStore'
+import { showError } from '../stores/noticeStore'
 import { COLOR_PALETTE } from '../utils/constants'
 import {
   deleteImagesFromStorage,
@@ -7,9 +9,10 @@ import {
 } from '../utils/imageCleanup'
 import { clearNavHierarchyCache } from '../utils/resolveNavHierarchy'
 import { runSupabaseQueryWithRetry } from '../utils/supabaseRetry'
-import { reindexSortOrder } from '../utils/sidebarReorder'
+import { saveOrder } from '../utils/saveOrder'
+import { nextSortOrder, renumberItems } from '../utils/sidebarReorder'
 import { useNavigationSelectionStore } from '../stores/navigationSelectionStore'
-import { remapCopiedContents } from './sections/remapCopiedContent'
+import { copySectionRows, pickUniqueTitle } from './sections/copySection'
 
 export const useSections = (userId, getPostDeleteTarget = null) => {
   const [sections, setSections] = useState([])
@@ -19,7 +22,6 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
   const [sectionsLoading, setSectionsLoading] = useState(false)
   const [successfullyLoadedUserId, setSuccessfullyLoadedUserId] = useState(null)
   const [loadedUserId, setLoadedUserId] = useState(null)
-  const [message, setMessage] = useState('')
   const loadRequestIdRef = useRef(0)
 
   const loadSections = useCallback(async () => {
@@ -27,7 +29,6 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
     const requestId = ++loadRequestIdRef.current
     setSectionsLoading(true)
     setSuccessfullyLoadedUserId(null)
-    setMessage('')
     const { data, error } = await runSupabaseQueryWithRetry(() =>
       supabase
         .from('sections')
@@ -39,7 +40,7 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
     if (loadRequestIdRef.current !== requestId) return
 
     if (error) {
-      setMessage(error.message)
+      // App shows LoadErrorScreen for this.
       setLoadedUserId(userId)
       setSectionsLoading(false)
       return
@@ -60,7 +61,6 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
       setSectionsLoading(false)
       setSuccessfullyLoadedUserId(null)
       setLoadedUserId(null)
-      setMessage('')
       return
     }
     void loadSections()
@@ -83,10 +83,14 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
     userId,
   ])
 
+  const lastPositionIn = (notebookId) =>
+    nextSortOrder(sections.filter((section) => section.notebook_id === notebookId))
+
+  // Returns the new section so the caller can open it.
   const createSection = async (session, notebookId) => {
-    if (!session || !notebookId) return
-    const title = window.prompt('Section name', 'New Section')
-    if (!title) return
+    if (!session || !notebookId) return null
+    const title = await askForText({ title: 'New section', placeholder: 'Name', confirmLabel: 'Create' })
+    if (!title) return null
     const color = COLOR_PALETTE[sections.length % COLOR_PALETTE.length]
     const { data, error } = await supabase
       .from('sections')
@@ -95,22 +99,23 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
         user_id: session.user.id,
         notebook_id: notebookId,
         color,
+        sort_order: lastPositionIn(notebookId),
       })
       .select()
       .single()
 
     if (error) {
-      setMessage(error.message)
-      return
+      showError('Couldn\u2019t create the section', error)
+      return null
     }
 
     setSections((prev) => [...prev, data])
-    selectSection(notebookId, data.id)
+    return data
   }
 
   const renameSection = async (section) => {
     if (!section) return
-    const nextTitle = window.prompt('Rename section', section.title)
+    const nextTitle = await askForText({ title: 'Rename section', value: section.title })
     if (!nextTitle) return
     const { error } = await supabase
       .from('sections')
@@ -118,7 +123,7 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
       .eq('id', section.id)
 
     if (error) {
-      setMessage(error.message)
+      showError('Couldn\u2019t rename the section', error)
       return
     }
 
@@ -129,9 +134,12 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
 
   const deleteSection = async (section) => {
     if (!section) return
-    const confirmDelete = window.confirm(
-      `Delete "${section.title}"? This will delete all pages in this section.`,
-    )
+    const confirmDelete = await askToConfirm({
+      title: `Delete \u201c${section.title}\u201d?`,
+      message: 'All of its pages will be deleted too. This can\u2019t be undone.',
+      confirmLabel: 'Delete section',
+      danger: true,
+    })
     if (!confirmDelete) return
 
     // Collect image paths from all pages in this section before cascade delete.
@@ -146,14 +154,14 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
     )
 
     if (pagesError) {
-      setMessage(pagesError.message)
+      showError('Couldn\u2019t delete the section', pagesError)
       return
     }
 
     const { error } = await supabase.from('sections').delete().eq('id', section.id)
 
     if (error) {
-      setMessage(error.message)
+      showError('Couldn\u2019t delete the section', error)
       return
     }
 
@@ -182,215 +190,61 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
 
   const moveSection = async (section, destNotebookId) => {
     if (!section || !destNotebookId) return false
+    const sortOrder = lastPositionIn(destNotebookId)
     const { error } = await supabase
       .from('sections')
-      .update({ notebook_id: destNotebookId, updated_at: new Date().toISOString() })
+      .update({
+        notebook_id: destNotebookId,
+        sort_order: sortOrder,
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', section.id)
 
     if (error) {
-      setMessage(error.message)
+      showError('Couldn\u2019t move the section', error)
       return false
     }
 
     clearNavHierarchyCache()
-    setSections((prev) =>
-      prev.map((item) =>
-        item.id === section.id ? { ...item, notebook_id: destNotebookId } : item,
-      ),
-    )
+    // Moved to the end of the list too, since that is the order the sidebar shows.
+    setSections((prev) => [
+      ...prev.filter((item) => item.id !== section.id),
+      { ...section, notebook_id: destNotebookId, sort_order: sortOrder },
+    ])
     return true
   }
 
-  const waitForSectionVisibility = useCallback(async (sectionId, timeoutMs = 5000) => {
-    const start = Date.now()
-    while (Date.now() - start < timeoutMs) {
-      const { data, error } = await runSupabaseQueryWithRetry(() =>
-        supabase
-          .from('sections')
-          .select('id')
-          .eq('id', sectionId)
-          .maybeSingle(),
-      )
-
-      if (error) {
-        throw error
-      }
-
-      if (data?.id === sectionId) {
-        return
-      }
-
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-
-    throw new Error(`Timed out waiting for section ${sectionId} to become readable`)
-  }, [])
-
-  const getUniqueSectionTitle = async (title, destNotebookId) => {
-    const localTitles =
-      destNotebookId === activeNotebookId
-        ? sections
-            .filter((section) => section?.title)
-            .map((section) => section.title)
-        : []
-
-    const { data: existing, error } = await runSupabaseQueryWithRetry(() =>
-      supabase
-        .from('sections')
-        .select('title')
-        .eq('notebook_id', destNotebookId),
-    )
-
-    if (error) {
-      throw error
-    }
-
-    const titles = new Set([
-      ...localTitles,
-      ...(existing ?? []).map((section) => section.title).filter(Boolean),
-    ])
-    if (!titles.has(title)) return title
-
-    let counter = 1
-    while (titles.has(`${title} (${counter})`)) {
-      counter++
-    }
-    return `${title} (${counter})`
-  }
-
+  // Returns the copy, or null if it didn't work.
   const copySection = async (section, destNotebookId, session) => {
-    if (!section || !destNotebookId || !session) return
-    let uniqueTitle = null
+    if (!section || !destNotebookId || !session) return null
+    const destSections = sections.filter((item) => item.notebook_id === destNotebookId)
     try {
-      uniqueTitle = await getUniqueSectionTitle(section.title, destNotebookId)
-    } catch (error) {
-      setMessage(error.message)
-      return
-    }
-
-    const { data: newSection, error: sectionError } = await supabase
-      .from('sections')
-      .insert({
-        title: uniqueTitle,
-        color: section.color,
-        user_id: session.user.id,
-        notebook_id: destNotebookId,
+      const copy = await copySectionRows({
+        section,
+        title: pickUniqueTitle(section.title, destSections.map((item) => item.title)),
+        destNotebookId,
+        sortOrder: nextSortOrder(destSections),
+        userId: session.user.id,
       })
-      .select()
-      .single()
-
-    if (sectionError) {
-      setMessage(sectionError.message)
-      return
-    }
-
-    try {
-      await waitForSectionVisibility(newSection.id)
+      setSections((prev) => [...prev, copy])
+      return copy
     } catch (error) {
-      setMessage(error.message)
-      return
+      showError('Couldn\u2019t copy the section', error)
+      return null
     }
-
-    const { data: sourcePages, error: fetchError } = await supabase
-      .from('pages')
-      .select('id, title, content, sort_order, is_tracker_page')
-      .eq('section_id', section.id)
-
-    if (fetchError) {
-      setMessage(fetchError.message)
-      return
-    }
-
-    if (sourcePages && sourcePages.length > 0) {
-      // Phase 1: Insert pages to get new IDs and build page ID mapping
-      const pageIdMap = {}
-      const insertedPages = []
-      for (const page of sourcePages) {
-        const { data: newPage, error: insertError } = await supabase
-          .from('pages')
-          .insert({
-            title: page.title,
-            content: page.content,
-            sort_order: page.sort_order,
-            is_tracker_page: page.is_tracker_page,
-            section_id: newSection.id,
-            user_id: session.user.id,
-          })
-          .select('id')
-          .single()
-
-        if (insertError) {
-          setMessage(insertError.message)
-          return
-        }
-        pageIdMap[page.id] = newPage.id
-        insertedPages.push(newPage.id)
-      }
-
-      // Phase 2: Regenerate block IDs and rewrite all copied-section links.
-      const remappedContents = remapCopiedContents(
-        sourcePages.map((page) => page.content),
-        {
-          pageIdMap,
-          sectionId: { old: section.id, new: newSection.id },
-          notebookId: { old: activeNotebookId, new: destNotebookId },
-        },
-      )
-
-      // Phase 3: Persist the transformed contents after every copied page has an ID.
-      const updates = remappedContents.map((content, i) => {
-        if (!content) return null
-        return supabase
-          .from('pages')
-          .update({ content })
-          .eq('id', insertedPages[i])
-      }).filter(Boolean)
-
-      if (updates.length > 0) {
-        const results = await Promise.all(updates)
-        const firstError = results.find((r) => r.error)?.error
-        if (firstError) {
-          setMessage(firstError.message)
-        }
-      }
-    }
-
-    // Add the new section after all pages and content are fully copied
-    setSections((prev) => [...prev, newSection])
   }
 
-  // Reorder the sections within a single notebook (drag-and-drop). State holds
-  // every notebook's sections in one flat array, so reindex just the notebook's
-  // slice and merge it back into the global array: keep other notebooks'
-  // sections in their existing slots and drop the reordered slice into the slots
-  // that previously held this notebook's sections.
-  const reorderSections = useCallback(
-    async (notebookId, nextSectionsForNotebook) => {
-      if (!userId || !notebookId || !Array.isArray(nextSectionsForNotebook)) return
-      const reordered = reindexSortOrder(nextSectionsForNotebook)
-      const reorderedById = new Map(reordered.map((section) => [section.id, section]))
-
-      setSections((prev) => {
-        const queue = [...reordered]
-        return prev.map((section) => {
-          if (section.notebook_id !== notebookId) return section
-          // Replace this notebook's slot with the next reordered section. Fall
-          // back to the reindexed copy by id if the slice length somehow drifts.
-          return queue.shift() ?? reorderedById.get(section.id) ?? section
-        })
-      })
-
-      const updates = reordered.map((item) =>
-        supabase.from('sections').update({ sort_order: item.sort_order }).eq('id', item.id),
-      )
-      const results = await Promise.all(updates)
-      const error = results.find((result) => result.error)?.error
-      if (error) {
-        setMessage(error.message)
-      }
-    },
-    [userId],
-  )
+  // Show one notebook's sections in their new order straight away, then save the
+  // positions that changed. Every notebook's sections share one list, and only
+  // the order within a notebook matters.
+  const reorderSections = useCallback((notebookId, nextSections) => {
+    const { reordered, changed } = renumberItems(nextSections)
+    setSections((prev) => [
+      ...prev.filter((section) => section.notebook_id !== notebookId),
+      ...reordered,
+    ])
+    return saveOrder('sections', changed)
+  }, [])
 
   const activeSection = sections.find((section) => section.id === activeSectionId) ?? null
 
@@ -398,10 +252,13 @@ export const useSections = (userId, getPostDeleteTarget = null) => {
     sections,
     sectionsLoading,
     sectionsLoaded: Boolean(userId) && successfullyLoadedUserId === userId,
+    sectionsLoadFailed:
+      Boolean(userId) &&
+      !sectionsLoading &&
+      loadedUserId === userId &&
+      successfullyLoadedUserId !== userId,
     activeSectionId,
     activeSection,
-    message,
-    setMessage,
     createSection,
     renameSection,
     deleteSection,

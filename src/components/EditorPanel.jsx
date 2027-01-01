@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { isTouchOnlyDevice } from '../utils/device'
 import { getMountedEditorView } from '../utils/editorView'
 import { useContentZoom } from '../hooks/useContentZoom'
-import { useMobileToolbarTransform } from '../hooks/useMobileToolbarTransform'
 import { useKeepCaretAboveKeyboard } from '../hooks/useKeepCaretAboveKeyboard'
 import { useScrollRestoration } from '../hooks/useScrollRestoration'
 import { useEditorUIStore } from '../stores/editorUIStore'
@@ -10,28 +9,28 @@ import EditorHeader from './editor/EditorHeader'
 import Toolbar from './editor/Toolbar'
 import ToolbarDock from './editor/ToolbarDock'
 import EditorShell from './editor/EditorShell'
-import EditorSkeleton from './editor/EditorSkeleton'
 import { useAiDaily } from './editor/ai/useAiDaily'
 import EditorContextMenu from './editor/context-menu/EditorContextMenu'
 import { useEditorContextMenu } from './editor/context-menu/useEditorContextMenu'
+import { buildPageActions } from './editor/pageActions'
 import { buildTableCommands } from './editor/table/tableCommands'
 
 function EditorPanel({
   editor,
   editorLocked = false,
+  showSkeleton = false,
   title,
   onTitleChange,
+  onTitleDone,
   onDelete,
   saveStatus,
   onImageUpload,
   hasEditorTarget,
   editorTransitioning = false,
-  message,
   notebookId,
   sectionId,
   pageId,
   restorePageId = null,
-  onNavigateHash,
   allPages,
   dailySourcePage = null,
   loadPageContentById = null,
@@ -43,6 +42,7 @@ function EditorPanel({
   headerActions = null,
   showAiDaily = true,
   deepLinkActive = false,
+  isMobileViewport = false,
   emptyState = null,
   onAddCustomWord = null,
 }) {
@@ -57,8 +57,7 @@ function EditorPanel({
 
   const isTouchOnly = useMemo(() => isTouchOnlyDevice(), [])
   const { zoomLevel, resetZoom, showHint, dismissHint, gestureRecent, isZoomSupported } =
-    useContentZoom(editorShellRef, isTouchOnly)
-  useMobileToolbarTransform({ enabled: isTouchOnly, toolbarRef })
+    useContentZoom(editorShellRef, isTouchOnly, restorePageId)
   useKeepCaretAboveKeyboard({
     enabled: isTouchOnly,
     editor,
@@ -84,8 +83,9 @@ function EditorPanel({
     return isTouchOnly && !view?.hasFocus() ? editor.chain() : editor.chain().focus()
   }, [editor, isTouchOnly])
 
-  const { handleGenerateToday } = useAiDaily({
+  const { handleGenerateDaily } = useAiDaily({
     editor,
+    ready: hasEditorTarget && !editorLocked,
     notebookId,
     sectionId,
     pageId,
@@ -95,28 +95,30 @@ function EditorPanel({
     userId,
   })
 
-  const contextMenuItems = useMemo(
+  // The actions in the toolbar's "…" menu and in the right-click menu.
+  const tableActions = useMemo(
     () => buildTableCommands({ editor, editorCmd }),
     [editor, editorCmd],
   )
-  const {
-    toolbarDeepLinkHash,
-    isCurrentDailySourcePage,
-    handleSetDailySourceFromToolbar,
-    contextMenuProps,
-  } = useEditorContextMenu({
-    editor,
-    editorLocked,
-    isTouchOnly,
-    hasEditorTarget,
-    notebookId,
-    sectionId,
-    pageId,
-    dailySourcePage,
-    dailySourceSaving,
-    onSetDailySourcePage,
-    onAddCustomWord,
-  })
+  const isTracker = Boolean(pageId) && dailySourcePage?.id === pageId
+  const pageActions = useMemo(
+    () =>
+      buildPageActions({
+        editor,
+        title,
+        notebookId,
+        sectionId,
+        pageId,
+        isTracker,
+        isTrackerSaving: dailySourceSaving,
+        onSetTracker: onSetDailySourcePage,
+      }),
+    [
+      editor, title, notebookId, sectionId, pageId,
+      isTracker, dailySourceSaving, onSetDailySourcePage,
+    ],
+  )
+  const { menu, closeMenu } = useEditorContextMenu({ editor, editorLocked })
 
   useEffect(() => {
     if (!editor) return
@@ -144,15 +146,6 @@ function EditorPanel({
     view.dom.focus({ preventScroll: true })
   }, [pageId, editor, editorLocked, resetOnPageChange, isTouchOnly])
 
-  useEffect(() => {
-    if (!editor) return
-    if (typeof onNavigateHash === 'function') {
-      // Navigation is handled by the Link extension plugin.
-    }
-  }, [editor, onNavigateHash])
-
-  const hasHeaderActions = Boolean(headerActions) || showDelete
-  const controlsDisabled = !hasEditorTarget || editorLocked
   const committedPageId = restorePageId ?? pageId ?? ''
 
   return (
@@ -162,53 +155,49 @@ function EditorPanel({
       data-editor-page-id={committedPageId}
       data-editor-ready={hasEditorTarget && !editorLocked ? 'true' : 'false'}
     >
-      <EditorHeader
-        title={title}
-        onTitleChange={onTitleChange}
-        onDelete={onDelete}
-        saveStatus={saveStatus}
-        hasEditorTarget={hasEditorTarget}
-        editorTransitioning={editorTransitioning}
-        message={message}
-        titleReadOnly={titleReadOnly}
-        editorLocked={editorLocked}
-        controlsDisabled={controlsDisabled}
-        hasHeaderActions={hasHeaderActions}
-        headerActions={headerActions}
-        showDelete={showDelete}
-      />
-
-      <ToolbarDock editorPanelRef={editorPanelRef} isTouchOnly={isTouchOnly}>
-        <Toolbar
-          editor={editor}
-          controlsDisabled={controlsDisabled}
-          hasEditorTarget={hasEditorTarget}
-          isTouchOnly={isTouchOnly}
-          toolbarRef={toolbarRef}
-          editorPanelRef={editorPanelRef}
-          onImageUpload={onImageUpload}
-          onAiDailyGenerate={handleGenerateToday}
-          showAiDaily={showAiDaily}
+      {/* With no page open there is only the message in EditorShell. */}
+      {hasEditorTarget && (
+        <EditorHeader
+          pageId={committedPageId}
           title={title}
-          toolbarDeepLinkHash={toolbarDeepLinkHash}
-          isCurrentDailySourcePage={isCurrentDailySourcePage}
-          dailySourceSaving={dailySourceSaving}
-          onSetDailySourcePage={onSetDailySourcePage}
-          handleSetDailySourceFromToolbar={handleSetDailySourceFromToolbar}
-          contextMenuItems={contextMenuItems}
-        />
-      </ToolbarDock>
-
-      {editorLocked && hasEditorTarget ? (
-        <EditorSkeleton />
-      ) : (
-        <EditorShell
-          ref={editorShellRef}
-          hasEditorTarget={hasEditorTarget}
-          editor={editor}
-          emptyState={emptyState}
+          onTitleChange={onTitleChange}
+          onTitleDone={onTitleDone}
+          onDelete={onDelete}
+          saveStatus={saveStatus}
+          editorTransitioning={editorTransitioning}
+          titleReadOnly={titleReadOnly}
+          editorLocked={editorLocked}
+          headerActions={headerActions}
+          showDelete={showDelete}
         />
       )}
+
+      {hasEditorTarget && (
+        <ToolbarDock editorPanelRef={editorPanelRef} isTouchOnly={isTouchOnly}>
+          <Toolbar
+            editor={editor}
+            controlsDisabled={editorLocked}
+            isTouchOnly={isTouchOnly}
+            isPhoneLayout={isTouchOnly || isMobileViewport}
+            toolbarRef={toolbarRef}
+            editorPanelRef={editorPanelRef}
+            onImageUpload={onImageUpload}
+            onAiDailyGenerate={handleGenerateDaily}
+            showAiDaily={showAiDaily}
+            title={title}
+            pageActions={pageActions}
+            tableActions={tableActions}
+          />
+        </ToolbarDock>
+      )}
+
+      <EditorShell
+        ref={editorShellRef}
+        hasEditorTarget={hasEditorTarget}
+        showSkeleton={showSkeleton}
+        editor={editor}
+        emptyState={emptyState}
+      />
 
       {isZoomSupported && zoomLevel !== 1.0 && (
         <button
@@ -230,10 +219,17 @@ function EditorPanel({
         </div>
       )}
 
-      <EditorContextMenu
-        {...contextMenuProps}
-        contextMenuItems={contextMenuItems}
-      />
+      {menu && (
+        <EditorContextMenu
+          editor={editor}
+          menu={menu}
+          onClose={closeMenu}
+          pageActions={pageActions}
+          tableActions={tableActions}
+          onAddCustomWord={onAddCustomWord}
+          onImageUpload={onImageUpload}
+        />
+      )}
     </section>
   )
 }

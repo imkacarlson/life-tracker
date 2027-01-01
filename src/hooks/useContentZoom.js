@@ -1,13 +1,5 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
-import {
-  pinchDistance,
-  pinchMidpoint,
-  clampZoom,
-  anchoredScrollY,
-  anchoredScrollX,
-  MIN_ZOOM,
-  MAX_ZOOM,
-} from '../utils/zoomHelpers'
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
+import { pinchDistance, pinchMidpoint, clampZoom, zoomScrollDelta } from '../utils/zoomHelpers'
 
 const ZOOM_HINT_KEY = 'life-tracker-zoom-hint-seen'
 
@@ -20,9 +12,10 @@ const ZOOM_HINT_KEY = 'life-tracker-zoom-hint-seen'
  *
  * @param {React.RefObject} shellRef — ref to the .editor-shell DOM element
  * @param {boolean} isTouchOnly — from EditorPanel's existing memo
+ * @param {string|null} pageId — the page on screen; each page starts unzoomed
  * @returns {{ zoomLevel: number, resetZoom: () => void, showHint: boolean, dismissHint: () => void }}
  */
-export function useContentZoom(shellRef, isTouchOnly) {
+export function useContentZoom(shellRef, isTouchOnly, pageId) {
   const [zoomLevel, setZoomLevel] = useState(1.0)
   const [showHint, setShowHint] = useState(false)
 
@@ -39,6 +32,13 @@ export function useContentZoom(shellRef, isTouchOnly) {
   // Feature detection: CSS zoom support
   const supportsZoom = typeof document !== 'undefined' &&
     'zoom' in document.documentElement.style
+
+  useLayoutEffect(() => {
+    if (shellRef.current) shellRef.current.style.zoom = ''
+    zoomRef.current = 1.0
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a different page starts unzoomed
+    setZoomLevel(1.0)
+  }, [pageId, shellRef])
 
   const resetZoom = useCallback(() => {
     const el = shellRef.current
@@ -114,15 +114,14 @@ export function useContentZoom(shellRef, isTouchOnly) {
 
         if (newZoom === oldZoom) return
 
-        // Apply zoom imperatively
+        // Keep the text under the pinch where it is while it grows or shrinks.
+        const contentTop = el.getBoundingClientRect().top
+        const scrollDelta = zoomScrollDelta(
+          contentTop, pinchMidpoint(touch0, touch1).y, oldZoom, newZoom,
+        )
         el.style.zoom = String(newZoom)
         zoomRef.current = newZoom
-
-        // Midpoint anchoring — keep pinch center visually fixed
-        const mid = pinchMidpoint(touch0, touch1)
-        const newScrollY = anchoredScrollY(window.scrollY, mid.y, oldZoom, newZoom)
-        const newScrollX = anchoredScrollX(window.scrollX, mid.x, oldZoom, newZoom)
-        window.scrollTo(newScrollX, newScrollY)
+        el.closest('.editor-panel')?.scrollBy({ top: scrollDelta, behavior: 'instant' })
       })
     }
 

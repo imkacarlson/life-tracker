@@ -1,15 +1,17 @@
-import { UndoIcon, RedoIcon, ExportIcon, CopyIcon } from '../../ToolbarIcons'
+import { UndoIcon, RedoIcon, ExportIcon } from '../../ToolbarIcons'
 import { serializeDocForExport } from '../../../../lib/serializeDocForExport'
-import { useEditorUIStore } from '../../../../stores/editorUIStore'
 import { useToolbarContext } from '../ToolbarContext'
+import { canRedo, canUndo } from '../toolbarEditorState'
 import { cmd } from '../toolHelpers'
 import { Btn } from './ToolButton'
 
 // --- History --------------------------------------------------------------
 
 export function UndoTool({ editor }) {
+  const { controlsDisabled } = useToolbarContext()
   return (
     <Btn
+      disabled={controlsDisabled || !canUndo(editor)}
       onActivate={() => cmd(editor)?.undo().run()}
       title="Undo"
       testId="toolbar-undo"
@@ -20,8 +22,10 @@ export function UndoTool({ editor }) {
 }
 
 export function RedoTool({ editor }) {
+  const { controlsDisabled } = useToolbarContext()
   return (
     <Btn
+      disabled={controlsDisabled || !canRedo(editor)}
       onActivate={() => cmd(editor)?.redo().run()}
       title="Redo"
     >
@@ -30,12 +34,12 @@ export function RedoTool({ editor }) {
   )
 }
 
-// --- Export / Copy --------------------------------------------------------
+// --- Export ---------------------------------------------------------------
 
 export function ExportTool({ editor }) {
-  const { hasEditorTarget, title } = useToolbarContext()
+  const { title } = useToolbarContext()
   const handleExport = () => {
-    if (!editor || !hasEditorTarget) return
+    if (!editor) return
     const rawTitle = title?.trim() || 'Untitled'
     const safeTitle = rawTitle.replace(/[\\/:*?"<>|]+/g, '').trim() || 'Untitled'
     const doc = editor.getJSON()
@@ -53,30 +57,6 @@ export function ExportTool({ editor }) {
   return (
     <Btn onActivate={handleExport} title="Export">
       <ExportIcon />
-    </Btn>
-  )
-}
-
-export function CopyTool({ editor }) {
-  const { hasEditorTarget, title } = useToolbarContext()
-  const copyLabel = useEditorUIStore((s) => s.copyLabel)
-  const setCopyLabel = useEditorUIStore((s) => s.setCopyLabel)
-  const handleCopy = async () => {
-    if (!editor || !hasEditorTarget) return
-    const rawTitle = title?.trim() || 'Untitled'
-    const doc = editor.getJSON()
-    const text = serializeDocForExport(doc, rawTitle)
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopyLabel('Copied!')
-      setTimeout(() => setCopyLabel('Copy'), 2000)
-    } catch {
-      window.alert('Failed to copy to clipboard.')
-    }
-  }
-  return (
-    <Btn onActivate={handleCopy} title={copyLabel} ariaLabel="Copy text">
-      <CopyIcon />
     </Btn>
   )
 }

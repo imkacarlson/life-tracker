@@ -3,11 +3,11 @@ import { useToolbarContext } from '../ToolbarContext'
 
 /** Thin ToolButton wrapper that injects ctx-driven defaults. */
 export function Btn({ disabled, ...rest }) {
-  const { isTouchOnly, hasEditorTarget } = useToolbarContext()
+  const { isTouchOnly } = useToolbarContext()
   return (
     <ToolButton
       isTouchOnly={isTouchOnly}
-      disabled={disabled ?? !hasEditorTarget}
+      disabled={disabled}
       {...rest}
     />
   )

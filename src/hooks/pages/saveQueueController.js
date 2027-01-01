@@ -2,6 +2,7 @@ import { mergePage } from '../../utils/pageMerge'
 import { detectSaveConflict } from '../../utils/draftHelpers'
 import { clearPageDraft, writePageDraft } from '../../utils/localDrafts'
 import { classifySaveResult } from '../../utils/saveConflict'
+import { SAVE_STATUS } from '../../utils/saveStatus'
 
 const DRAFT_DELAY = 250
 const SAVE_DELAY = 2000
@@ -109,7 +110,7 @@ export function createSaveQueueController({
     onMerged(pageId, merged, server)
     if (!detectSaveConflict(pageId, server, merged)) {
       maybeClearDraft(pageId, candidate.payloadKey)
-      onStatusChange(pageId, 'Saved')
+      onStatusChange(pageId, SAVE_STATUS.SAVED)
       notifyPending()
       return
     }
@@ -189,7 +190,7 @@ export function createSaveQueueController({
         clearScheduled(draftWriteTimers, pageId)
         draftStorage.write(pageId, latest.draft)
         queuedPayloads[pageId] = null
-        onStatusChange(pageId, 'Conflict')
+        onStatusChange(pageId, SAVE_STATUS.CONFLICT)
         onConflict(conflict)
         notifyPending()
         return
@@ -200,7 +201,7 @@ export function createSaveQueueController({
       setKnownUpdatedAt(pageId, serverRow.updated_at)
       clearScheduled(retryTimers, pageId)
       onSaved({ pageId, payload: serverRow, outcome: { kind: 'ok', nextKnownTs: serverRow.updated_at } })
-      onStatusChange(pageId, 'Saved')
+      onStatusChange(pageId, SAVE_STATUS.SAVED)
       maybeClearDraft(pageId, latest.payloadKey)
       notifyPending()
       return
@@ -213,8 +214,8 @@ export function createSaveQueueController({
           notifyPending()
         }, RETRY_DELAY)
       }
-      onError(outcome.error?.message ?? 'Save failed')
-      onStatusChange(pageId, 'Error')
+      onError(outcome.error)
+      onStatusChange(pageId, SAVE_STATUS.RETRYING)
       notifyPending()
       return
     } else if (outcome.nextKnownTs) {
@@ -229,7 +230,7 @@ export function createSaveQueueController({
 
     clearScheduled(retryTimers, pageId)
     onSaved({ pageId, payload, outcome })
-    if (!queuedPayloads[pageId]) onStatusChange(pageId, 'Saved')
+    if (!queuedPayloads[pageId]) onStatusChange(pageId, SAVE_STATUS.SAVED)
     maybeClearDraft(pageId, payloadKey)
 
     if (queuedPayloads[pageId]) setTimeout(() => void flush(pageId), 0)
@@ -251,7 +252,7 @@ export function createSaveQueueController({
     queuedPayloads[pageId] = { payload, payloadKey, draft }
     clearScheduled(saveTimers, pageId)
     clearScheduled(retryTimers, pageId)
-    onStatusChange(pageId, 'Saving...')
+    onStatusChange(pageId, SAVE_STATUS.SAVING)
 
     saveTimers[pageId] = setTimeout(() => {
       saveTimers[pageId] = null

@@ -3,8 +3,7 @@ import {
   pinchDistance,
   pinchMidpoint,
   clampZoom,
-  anchoredScrollY,
-  anchoredScrollX,
+  zoomScrollDelta,
   MIN_ZOOM,
   MAX_ZOOM,
 } from '../zoomHelpers'
@@ -62,32 +61,17 @@ describe('clampZoom', () => {
   })
 })
 
-describe('anchoredScrollY', () => {
-  it('returns same scroll when zoom unchanged', () => {
-    expect(anchoredScrollY(500, 300, 1.0, 1.0)).toBe(500)
+describe('zoomScrollDelta', () => {
+  it('does not scroll when the zoom is unchanged', () => {
+    expect(zoomScrollDelta(-500, 300, 1, 1)).toBe(0)
   })
 
-  it('adjusts scroll when zooming in', () => {
-    // scrollY=0, midY=400, zoom 1.0 → 1.5
-    // new = ((0 + 400) / 1.0) * 1.5 - 400 = 600 - 400 = 200
-    expect(anchoredScrollY(0, 400, 1.0, 1.5)).toBe(200)
+  it('scrolls down when zooming in, by how much the text above the pinch grew', () => {
+    // 800px of content sits above the pinch; at 1.5x it is 1200px tall.
+    expect(zoomScrollDelta(-500, 300, 1, 1.5)).toBe(400)
   })
 
-  it('adjusts scroll when zooming out', () => {
-    // scrollY=200, midY=400, zoom 1.5 → 1.0
-    // new = ((200 + 400) / 1.5) * 1.0 - 400 = 400 - 400 = 0
-    expect(anchoredScrollY(200, 400, 1.5, 1.0)).toBeCloseTo(0)
-  })
-})
-
-describe('anchoredScrollX', () => {
-  it('returns same scroll when zoom unchanged', () => {
-    expect(anchoredScrollX(100, 200, 1.0, 1.0)).toBe(100)
-  })
-
-  it('adjusts scroll when zooming in', () => {
-    // scrollX=0, midX=200, zoom 1.0 → 2.0
-    // new = ((0 + 200) / 1.0) * 2.0 - 200 = 400 - 200 = 200
-    expect(anchoredScrollX(0, 200, 1.0, 2.0)).toBe(200)
+  it('scrolls back up by the same amount when zooming out again', () => {
+    expect(zoomScrollDelta(-900, 300, 1.5, 1)).toBeCloseTo(-400)
   })
 })

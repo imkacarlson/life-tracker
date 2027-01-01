@@ -1,6 +1,5 @@
 // Pure geometry for the desktop toolbar dock. It lives outside the hook so it
 // can be unit-tested with plain numbers — the same boundary as
-// computeToolbarTransform (useMobileToolbarTransform.js) and
 // getToolbarSafeBounds (scrollIntoViewWithToolbar.js).
 
 // The dock is `position: sticky`, so once the panel has scrolled far enough

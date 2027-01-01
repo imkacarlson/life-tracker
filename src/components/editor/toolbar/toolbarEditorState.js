@@ -1,3 +1,4 @@
+import { redoDepth, undoDepth } from '@tiptap/pm/history'
 import {
   isMarkActiveForBlockToggle,
   isMarkActiveForToggle,
@@ -13,12 +14,14 @@ const isToggleMarkActive = (editor, markName) => {
   return markType ? isMarkActiveForToggle(editor.state, markType) : false
 }
 
+export const isInTable = (editor) => Boolean(editor?.isActive('table'))
+export const canUndo = (editor) => Boolean(editor?.state) && undoDepth(editor.state) > 0
+export const canRedo = (editor) => Boolean(editor?.state) && redoDepth(editor.state) > 0
+
 /**
  * Capture editor state used by tools that rely on the parent toolbar refresh.
  * Tiptap evaluates this after every transaction, but its deep-equality check
- * re-renders the toolbar only when one of these values actually changes. Text
- * color has its own selector because its active state also depends on a
- * remembered color from the UI store.
+ * re-renders the toolbar only when one of these values actually changes.
  */
 export function getToolbarEditorState(editor) {
   if (!editor) {
@@ -33,10 +36,11 @@ export function getToolbarEditorState(editor) {
       bulletList: false,
       orderedList: false,
       taskList: false,
-      alignLeft: false,
-      alignCenter: false,
-      alignRight: false,
+      link: false,
       cellShading: null,
+      inTable: false,
+      canUndo: false,
+      canRedo: false,
     }
   }
 
@@ -51,17 +55,15 @@ export function getToolbarEditorState(editor) {
     bulletList: editor.isActive('bulletList'),
     orderedList: editor.isActive('orderedList'),
     taskList: editor.isActive('taskList'),
-    alignLeft: editor.isActive({ textAlign: 'left' }),
-    alignCenter: editor.isActive({ textAlign: 'center' }),
-    alignRight: editor.isActive({ textAlign: 'right' }),
+    link: editor.isActive('link'),
     cellShading:
       editor.getAttributes('tableHeader')?.backgroundColor ||
       editor.getAttributes('tableCell')?.backgroundColor ||
       null,
+    inTable: isInTable(editor),
+    canUndo: canUndo(editor),
+    canRedo: canRedo(editor),
   }
 }
 
 export const selectToolbarEditorState = ({ editor }) => getToolbarEditorState(editor)
-
-export const isTextColorActive = (editor, color) =>
-  Boolean(editor && color && editor.isActive('textStyle', { color }))

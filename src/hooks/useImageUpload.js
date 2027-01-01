@@ -1,58 +1,55 @@
 import { useCallback } from 'react'
 import { supabase } from '../lib/supabase'
+import { hideNotice, showError, showNotice, showProgress } from '../stores/noticeStore'
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024 // 10 MB
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif']
 
-export const useImageUpload = (session, editor, setMessage) => {
-  const uploadImageAndInsert = useCallback(
-    async (file) => {
-      if (!session || !editor) return
-      setMessage('')
+const uploadImage = async (file, userId) => {
+  const extension = file.name.split('.').pop()
+  const path = `${userId}/${crypto.randomUUID()}.${extension}`
+  const images = supabase.storage.from('tracker-images')
 
-      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
-        setMessage('Unsupported image type. Use JPEG, PNG, GIF, WebP, or AVIF.')
-        return
-      }
+  const { data: uploaded, error: uploadError } = await images.upload(path, file, {
+    cacheControl: '3600',
+    upsert: false,
+  })
+  if (uploadError) throw uploadError
 
-      if (file.size > MAX_IMAGE_SIZE) {
-        setMessage('Image too large (max 10 MB).')
-        return
-      }
-
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${crypto.randomUUID?.() ?? Date.now()}.${fileExt}`
-      const filePath = `${session.user.id}/${fileName}`
-
-      const { data, error } = await supabase.storage
-        .from('tracker-images')
-        .upload(filePath, file, {
-          cacheControl: '3600',
-          upsert: false,
-        })
-
-      if (error) {
-        setMessage(error.message)
-        return
-      }
-
-      const { data: signedData, error: signedError } = await supabase.storage
-        .from('tracker-images')
-        .createSignedUrl(data.path, 60 * 60)
-
-      if (signedError || !signedData?.signedUrl) {
-        setMessage(signedError?.message ?? 'Unable to create signed image URL.')
-        return
-      }
-
-      editor
-        .chain()
-        .focus()
-        .setImage({ src: signedData.signedUrl, alt: file.name, storagePath: data.path })
-        .run()
-    },
-    [session, editor, setMessage],
-  )
-
-  return uploadImageAndInsert
+  const { data: signed, error: signError } = await images.createSignedUrl(uploaded.path, 60 * 60)
+  if (signError) throw signError
+  return { src: signed.signedUrl, storagePath: uploaded.path }
 }
+
+/** Gives back a function that uploads an image and puts it at the cursor. */
+export const useImageUpload = (userId, editor) =>
+  useCallback(
+    async (file) => {
+      if (!userId || !editor) return
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        showNotice('That kind of image isn\u2019t supported. Use a JPEG, PNG, GIF, WebP or AVIF.')
+        return
+      }
+      if (file.size > MAX_IMAGE_SIZE) {
+        showNotice('That image is too big. The limit is 10 MB.')
+        return
+      }
+
+      const progressNotice = showProgress('Adding the image\u2026')
+      let image
+      try {
+        image = await uploadImage(file, userId)
+      } catch (error) {
+        showError('Couldn\u2019t add the image', error)
+        return
+      }
+      hideNotice(progressNotice)
+
+      if (editor.isDestroyed) {
+        showNotice('You left the page before the image finished uploading, so it wasn\u2019t added.')
+        return
+      }
+      editor.chain().focus().setImage({ ...image, alt: file.name }).run()
+    },
+    [userId, editor],
+  )

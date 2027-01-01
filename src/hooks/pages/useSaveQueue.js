@@ -6,10 +6,10 @@ import {
   supabase,
 } from '../../lib/supabase'
 import { sanitizeContentForSave } from '../../utils/contentHelpers'
-import { deleteImagesFromStorage, findRemovedImagePaths } from '../../utils/imageCleanup'
 import { clearPageDraft } from '../../utils/localDrafts'
+import { SAVE_STATUS } from '../../utils/saveStatus'
+import { hideNotice, showNotice } from '../../stores/noticeStore'
 import { createSaveQueueController } from './saveQueueController'
-import { logActivity } from '../../lib/activityLog'
 
 const persistPage = (pageId, payload, knownTs) =>
   supabase
@@ -94,7 +94,6 @@ const fetchServerPage = async (pageId) => {
 
 export function useSaveQueue({
   userId,
-  pagesRef,
   activePageRef,
   titleDraftRef,
   pageContentCacheRef,
@@ -104,21 +103,35 @@ export function useSaveQueue({
   updateCachedPage,
   getKnownUpdatedAt,
   setKnownUpdatedAt,
-  setMessage,
   draftConflict,
   setDraftConflict,
   setActiveDraft,
   setDraftInvalidation,
   setTitleDraft,
+  findPage,
 }) {
-  const [saveStatus, setSaveStatus] = useState('Saved')
+  const [saveStatus, setSaveStatus] = useState(SAVE_STATUS.SAVED)
   const [hasPendingSaves, setHasPendingSaves] = useState(false)
   const pendingTitlesRef = useRef({})
+  // The notice about saving not working, while it isn't.
+  const troubleNoticeRef = useRef(null)
+
+  // Saving is retried every few seconds, so say it once rather than every time.
+  const handleSaveError = useCallback((error) => {
+    console.error('Saving failed, will try again:', error)
+    if (troubleNoticeRef.current !== null) return
+    troubleNoticeRef.current = showNotice(
+      'Couldn\u2019t save just now. Your changes are kept on this device and will save once the connection is back.',
+    )
+  }, [])
 
   const handleSaved = useCallback(
     ({ pageId, payload, outcome }) => {
-      const oldContent = pageContentCacheRef.current[pageId]?.content ?? null
-      if (pendingTitlesRef.current[pageId] === payload.title) {
+      if (troubleNoticeRef.current !== null) {
+        hideNotice(troubleNoticeRef.current)
+        troubleNoticeRef.current = null
+      }
+      if (pendingTitlesRef.current[pageId]?.trim() === payload.title) {
         delete pendingTitlesRef.current[pageId]
       }
       setPages((previous) =>
@@ -130,18 +143,14 @@ export function useSaveQueue({
         setPageContent(pageId, payload.content, outcome.nextKnownTs, payload.title)
       }
       if (typeof payload.title === 'string') {
-        const sectionId = pagesRef.current.find((item) => item.id === pageId)?.section_id
-        updateCachedPage(sectionId, pageId, { title: payload.title })
+        updateCachedPage(findPage(pageId)?.section_id, pageId, { title: payload.title })
       }
 
-      // Storage cleanup is best-effort; a failed delete only leaves an orphan
-      // for the existing manual cleanup script.
-      const removedPaths = findRemovedImagePaths(oldContent, payload.content)
-      if (removedPaths.length > 0) {
-        void deleteImagesFromStorage(removedPaths)
-      }
+      // Images taken off the page keep their stored file. Deleting it here would
+      // break Undo, and break pasting the image into another page.
+      // scripts/cleanup-orphaned-images.js removes files nothing uses any more.
     },
-    [pageContentCacheRef, setPageContent, setPages, pagesRef, updateCachedPage],
+    [findPage, setPageContent, setPages, updateCachedPage],
   )
 
   const controller = useMemo(
@@ -170,13 +179,9 @@ export function useSaveQueue({
         onPendingChange: setHasPendingSaves,
         onStatusChange: (pageId, status) => {
           if (pageId === activePageRef.current?.id) setSaveStatus(status)
-          // Successful saves are already covered by 'edit' events; keep the problems.
-          if (status === 'Error' || status === 'Conflict') {
-            logActivity(status === 'Error' ? 'save_error' : 'save_conflict', {}, { pageId })
-          }
         },
         onConflict: setDraftConflict,
-        onError: setMessage,
+        onError: handleSaveError,
         onSaved: handleSaved,
         onDraftCleared: (pageId) => {
           if (pageId === activePageRef.current?.id) {
@@ -193,11 +198,11 @@ export function useSaveQueue({
       setPages,
       titleDraftRef,
       getKnownUpdatedAt,
+      handleSaveError,
       handleSaved,
       setDraftConflict,
       setDraftInvalidation,
       setKnownUpdatedAt,
-      setMessage,
     ],
   )
 
@@ -205,7 +210,8 @@ export function useSaveQueue({
     if (userId) return
     pendingTitlesRef.current = {}
     controller.reset()
-    setSaveStatus('Saved')
+    troubleNoticeRef.current = null
+    setSaveStatus(SAVE_STATUS.SAVED)
   }, [controller, userId])
 
   useEffect(() => () => controller.dispose(), [controller])
@@ -218,13 +224,7 @@ export function useSaveQueue({
     (nextContent, nextTitle, pageIdOverride = null) => {
       const pageId = pageIdOverride ?? activePageRef.current?.id
       if (!pageId) return
-      // Atomic navigation can resolve the active page from the metadata cache
-      // before the section's full page list has finished loading. The editor is
-      // already safe to use at that point, so let its resolved active page back
-      // the save instead of silently dropping an early edit.
-      const page =
-        pagesRef.current.find((item) => item.id === pageId) ??
-        (activePageRef.current?.id === pageId ? activePageRef.current : null)
+      const page = findPage(pageId)
       if (!page) return
 
       if (typeof nextTitle === 'string') {
@@ -235,7 +235,7 @@ export function useSaveQueue({
       const fallbackTitle =
         pendingTitle ??
         (pageId === activePageRef.current?.id ? titleDraftRef.current : page.title)
-      const title = (nextTitle ?? fallbackTitle)?.trim() || 'Untitled Tracker'
+      const title = (nextTitle ?? fallbackTitle)?.trim() || 'Untitled'
       const payload = {
         title,
         content: sanitizeContentForSave(nextContent),
@@ -249,17 +249,35 @@ export function useSaveQueue({
         payloadKey,
       })
     },
-    [activePageRef, controller, titleDraftRef, pagesRef],
+    [activePageRef, controller, findPage, titleDraftRef],
+  )
+
+  // A title you typed that hasn't finished saving yet.
+  const getPendingTitle = useCallback((pageId) => pendingTitlesRef.current[pageId], [])
+
+  // Show a page's title everywhere it appears, including the sidebar.
+  const showTitle = useCallback(
+    (pageId, title) => {
+      const sectionId = findPage(pageId)?.section_id
+      setPages((previous) =>
+        previous.map((item) => (item.id === pageId ? { ...item, title } : item)),
+      )
+      updateCachedPage(sectionId, pageId, { title })
+    },
+    [findPage, setPages, updateCachedPage],
   )
 
   const handleTitleChange = useCallback(
     (value, editor) => {
       setTitleDraft(value)
       titleDraftRef.current = value
-      if (!editor || !activePageRef.current) return
+      const page = activePageRef.current
+      if (!editor || !page) return
       scheduleSave(editor.getJSON(), value)
+      // Don't wait for the save, so the sidebar keeps up with your typing.
+      showTitle(page.id, value.trim() || 'Untitled')
     },
-    [activePageRef, scheduleSave, setTitleDraft, titleDraftRef],
+    [activePageRef, scheduleSave, setTitleDraft, showTitle, titleDraftRef],
   )
 
   const resolveConflictWithServer = useCallback(() => {
@@ -276,23 +294,13 @@ export function useSaveQueue({
       )
     }
     if (typeof draftConflict.serverTitle === 'string') {
-      setPages((previous) =>
-        previous.map((item) =>
-          item.id === draftConflict.pageId
-            ? {
-                ...item,
-                title: draftConflict.serverTitle,
-                updated_at: draftConflict.serverUpdatedAt,
-              }
-            : item,
-        ),
-      )
+      showTitle(draftConflict.pageId, draftConflict.serverTitle)
     }
     controller.discardConflict(draftConflict.pageId)
     setActiveDraft(null)
     setDraftConflict(null)
     setDraftInvalidation((value) => value + 1)
-    setSaveStatus('Saved')
+    setSaveStatus(SAVE_STATUS.SAVED)
   }, [
     controller,
     draftConflict,
@@ -300,7 +308,7 @@ export function useSaveQueue({
     setDraftConflict,
     setDraftInvalidation,
     setPageContent,
-    setPages,
+    showTitle,
   ])
 
   const resolveConflictWithDraft = useCallback(() => {
@@ -318,12 +326,14 @@ export function useSaveQueue({
     hasPendingSaves,
     scheduleSave,
     handleTitleChange,
+    showTitle,
     getHasPendingForPage: controller.hasPendingForPage,
     hasLocalChanges: controller.hasLocalChanges,
     settleBeacon: controller.settleBeacon,
     flushAllPendingSaves: controller.flushAll,
     flushSaveForPage: controller.flush,
     clearPendingTitle,
+    getPendingTitle,
     // Drops everything queued for a page, including retries.
     discardPendingSave: controller.discardConflict,
     resolveConflictWithServer,

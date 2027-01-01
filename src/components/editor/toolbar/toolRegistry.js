@@ -1,22 +1,20 @@
 // Toolbar tool registry. Imports the tool components from the themed `tools/*`
-// files and maps them to stable ids, then defines the core/extra group layout.
+// files and maps them to stable ids, then lays them out for desktop and phone.
 // This module exports only config objects (no components), so it never trips
 // react-refresh/only-export-components.
 
 import {
   BoldTool, ItalicTool, UnderlineTool, StrikeTool,
-  H1Tool, H2Tool, HighlightTool, TextColorTool,
+  H1Tool, H2Tool, HighlightTool, HighlightColorTool,
 } from './tools/textTools'
 import {
   BulletListTool, OrderedListTool, TaskListTool, OutdentTool, IndentTool,
 } from './tools/listTools'
-import { AlignLeftTool, AlignCenterTool, AlignRightTool } from './tools/alignTools'
 import {
-  LinkTool, UnlinkTool, ImageTool, TableTool,
-  AddRowTool, AddColTool, ShadingTool, DeleteTableTool,
+  LinkTool, ImageTool, TableTool, ShadingTool, ShadingColorTool,
 } from './tools/insertTools'
-import { UndoTool, RedoTool, ExportTool, CopyTool } from './tools/historyTools'
-import { AiDailyTool } from './tools/aiTools'
+import { UndoTool, RedoTool, ExportTool } from './tools/historyTools'
+import { AiDailyTool, AiDailyDateTool } from './tools/aiTools'
 import { FindTool, MoreTool } from './tools/utilityTools'
 
 // --- Registry -------------------------------------------------------------
@@ -34,49 +32,44 @@ export const TOOL_DEFINITIONS = {
   outdent:     { Component: OutdentTool },
   indent:      { Component: IndentTool },
   link:        { Component: LinkTool },
-  unlink:      { Component: UnlinkTool },
   highlight:   { Component: HighlightTool },
-  textColor:   { Component: TextColorTool },
-  alignLeft:   { Component: AlignLeftTool },
-  alignCenter: { Component: AlignCenterTool },
-  alignRight:  { Component: AlignRightTool },
+  highlightColor: { Component: HighlightColorTool },
   image:       { Component: ImageTool },
   table:       { Component: TableTool },
-  addRow:      { Component: AddRowTool },
-  addCol:      { Component: AddColTool },
   shading:     { Component: ShadingTool },
-  deleteTable: { Component: DeleteTableTool },
+  shadingColor: { Component: ShadingColorTool },
   undo:        { Component: UndoTool },
   redo:        { Component: RedoTool },
   export:      { Component: ExportTool },
-  copy:        { Component: CopyTool },
   aiDaily:     { Component: AiDailyTool },
+  aiDailyDate: { Component: AiDailyDateTool },
   find:        { Component: FindTool },
   more:        { Component: MoreTool },
 }
 
-/**
- * Groups rendered inside `.toolbar-core` (always visible, even on mobile
- * collapsed state). Mobile-only tools (indent/outdent) are filtered out on
- * desktop by the renderer.
- */
-export const CORE_GROUPS = [
-  { id: 'core-inline', tools: ['bold', 'italic', 'strike', 'h1', 'highlight', 'bulletList', 'outdent', 'indent'] },
-  { id: 'core-find-undo', tools: ['find', 'undo'] },
+// --- Phone layout ---------------------------------------------------------
+// One row that is always there, and a tray above it with everything else. Both
+// share the same columns, so the buttons line up.
+
+export const PHONE_TOOLS = ['bold', 'strike', 'highlight', 'bulletList', 'outdent', 'indent', 'undo']
+
+export const PHONE_TRAY_TOOLS = [
+  'italic', 'underline', 'h1', 'h2', 'orderedList', 'taskList', 'link', 'redo',
+  'highlightColor', 'image', 'table', 'find', 'export', 'aiDailyDate', 'more',
+  // Only there while the cursor is in a table.
+  'shadingColor',
 ]
 
-/**
- * Groups rendered inside `.toolbar-extra` (hidden on mobile when collapsed).
- * Order is verbatim from the legacy Toolbar.jsx render path.
- */
-export const EXTRA_GROUPS = [
-  { id: 'extra-text', tools: ['underline', 'textColor'] },
-  { id: 'extra-headings', tools: ['h2', 'orderedList', 'taskList'] },
-  { id: 'extra-align', tools: ['alignLeft', 'alignCenter', 'alignRight'] },
-  { separator: true, id: 'sep-1' },
-  { id: 'extra-insert', tools: ['link', 'unlink', 'image', 'table', 'addRow', 'addCol', 'shading', 'deleteTable'] },
-  { separator: true, id: 'sep-2' },
-  { id: 'extra-utility', tools: ['redo', 'export', 'copy'] },
-  { id: 'extra-ai', tools: ['aiDaily'], visible: (ctx) => Boolean(ctx.showAiDaily) },
-  { id: 'extra-more', tools: ['more'] },
+// --- Desktop layout -------------------------------------------------------
+
+// Tools that belong together, with a thin line between groups.
+export const DESKTOP_GROUPS = [
+  { id: 'history', tools: ['undo', 'redo'] },
+  { id: 'text', tools: ['bold', 'italic', 'underline', 'strike', 'highlight', 'highlightColor'] },
+  { id: 'headings', tools: ['h1', 'h2'] },
+  { id: 'lists', tools: ['bulletList', 'orderedList', 'taskList', 'outdent', 'indent'] },
+  { id: 'insert', tools: ['link', 'image', 'table'] },
+  { id: 'page', tools: ['find', 'export', 'aiDaily', 'aiDailyDate', 'more'] },
+  // Only shown inside a table. Last, so the other buttons never move.
+  { id: 'cell', tools: ['shading', 'shadingColor'] },
 ]

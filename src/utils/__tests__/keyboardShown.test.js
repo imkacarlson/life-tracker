@@ -1,92 +1,72 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
+import { createKeyboardDetector, isKeyboardShown } from '../keyboardShown'
 
-// Module under test is reloaded between tests so the internal singleton state
-// (the cached "is keyboard up" boolean and listener registration) starts clean.
-let keyboardShownModule
-
-function installFakeViewport({ height, layoutHeight }) {
-  const listeners = { resize: new Set(), scroll: new Set() }
-  const viewport = {
-    height,
-    offsetTop: 0,
-    offsetLeft: 0,
-    scale: 1,
-    addEventListener: vi.fn((type, fn) => listeners[type]?.add(fn)),
-    removeEventListener: vi.fn((type, fn) => listeners[type]?.delete(fn)),
-    _emit: (type) => listeners[type]?.forEach((fn) => fn()),
-    _setHeight: (h) => { viewport.height = h },
+// A phone-sized window whose size can be changed like a real one.
+function makeWindow({ width = 411, height = 800 } = {}) {
+  let onResize = null
+  const win = {
+    innerWidth: width,
+    visualViewport: {
+      height,
+      scale: 1,
+      addEventListener: (_type, fn) => { onResize = fn },
+    },
+    resize({ width: nextWidth = win.innerWidth, height: nextHeight, scale = 1 }) {
+      win.innerWidth = nextWidth
+      win.visualViewport.height = nextHeight
+      win.visualViewport.scale = scale
+      onResize()
+    },
   }
-  globalThis.visualViewport = viewport
-  globalThis.document = {
-    documentElement: { clientHeight: layoutHeight },
-  }
-  return viewport
+  return win
 }
 
-beforeEach(async () => {
-  vi.resetModules()
-  keyboardShownModule = await import('../keyboardShown')
-})
+describe('createKeyboardDetector', () => {
+  it('reports the keyboard opening and closing', () => {
+    const win = makeWindow()
+    const isShown = createKeyboardDetector(win)
+    expect(isShown()).toBe(false)
 
-afterEach(() => {
-  keyboardShownModule.uninstallKeyboardShownTracker?.()
-  delete globalThis.visualViewport
-  delete globalThis.document
+    win.resize({ height: 450 })
+    expect(isShown()).toBe(true)
+
+    win.resize({ height: 800 })
+    expect(isShown()).toBe(false)
+  })
+
+  it('ignores the address bar sliding in and out', () => {
+    const win = makeWindow({ height: 765 })
+    const isShown = createKeyboardDetector(win)
+    win.resize({ height: 821 })
+    win.resize({ height: 765 })
+    expect(isShown()).toBe(false)
+  })
+
+  it('still works when the page grows after startup', () => {
+    const win = makeWindow({ height: 765 })
+    const isShown = createKeyboardDetector(win)
+    win.resize({ height: 821 })
+    win.resize({ height: 500 })
+    expect(isShown()).toBe(true)
+  })
+
+  it('does not mistake turning the phone for the keyboard', () => {
+    const win = makeWindow()
+    const isShown = createKeyboardDetector(win)
+    win.resize({ width: 800, height: 411 })
+    expect(isShown()).toBe(false)
+  })
+
+  it('does not mistake pinch-zoom for the keyboard', () => {
+    const win = makeWindow()
+    const isShown = createKeyboardDetector(win)
+    win.resize({ height: 400, scale: 2 })
+    expect(isShown()).toBe(false)
+  })
 })
 
 describe('isKeyboardShown', () => {
-  it('returns false when visualViewport is unavailable', () => {
-    delete globalThis.visualViewport
-    expect(keyboardShownModule.isKeyboardShown()).toBe(false)
-  })
-
-  it('returns false when visualViewport height is close to layout height', () => {
-    installFakeViewport({ height: 800, layoutHeight: 800 })
-    keyboardShownModule.installKeyboardShownTracker()
-    expect(keyboardShownModule.isKeyboardShown()).toBe(false)
-  })
-
-  it('returns false when the delta is below the threshold (e.g. browser chrome shrink)', () => {
-    installFakeViewport({ height: 700, layoutHeight: 800 })
-    keyboardShownModule.installKeyboardShownTracker()
-    expect(keyboardShownModule.isKeyboardShown()).toBe(false)
-  })
-
-  it('returns true when the visualViewport shrinks past the threshold', () => {
-    installFakeViewport({ height: 400, layoutHeight: 800 })
-    keyboardShownModule.installKeyboardShownTracker()
-    expect(keyboardShownModule.isKeyboardShown()).toBe(true)
-  })
-
-  it('updates when the viewport resizes (keyboard opens after install)', () => {
-    const viewport = installFakeViewport({ height: 800, layoutHeight: 800 })
-    keyboardShownModule.installKeyboardShownTracker()
-    expect(keyboardShownModule.isKeyboardShown()).toBe(false)
-
-    viewport._setHeight(400)
-    viewport._emit('resize')
-    expect(keyboardShownModule.isKeyboardShown()).toBe(true)
-
-    viewport._setHeight(800)
-    viewport._emit('resize')
-    expect(keyboardShownModule.isKeyboardShown()).toBe(false)
-  })
-
-  it('uninstall removes listeners and resets state', () => {
-    const viewport = installFakeViewport({ height: 400, layoutHeight: 800 })
-    keyboardShownModule.installKeyboardShownTracker()
-    expect(keyboardShownModule.isKeyboardShown()).toBe(true)
-
-    keyboardShownModule.uninstallKeyboardShownTracker()
-    expect(viewport.removeEventListener).toHaveBeenCalledWith('resize', expect.any(Function))
-    expect(keyboardShownModule.isKeyboardShown()).toBe(false)
-  })
-
-  it('install is idempotent (re-installing does not double-subscribe)', () => {
-    const viewport = installFakeViewport({ height: 800, layoutHeight: 800 })
-    keyboardShownModule.installKeyboardShownTracker()
-    keyboardShownModule.installKeyboardShownTracker()
-    // First install: resize + scroll = 2 calls. Second should be a no-op.
-    expect(viewport.addEventListener).toHaveBeenCalledTimes(2)
+  it('is false where there is no browser window', () => {
+    expect(isKeyboardShown()).toBe(false)
   })
 })

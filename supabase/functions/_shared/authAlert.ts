@@ -51,23 +51,6 @@ export function describeDevice(userAgent: string | null | undefined): string {
   return `${browser} on ${os}`
 }
 
-/**
- * True for the user agents Playwright and the E2E helpers produce: headless
- * Chrome (Desktop Chrome project), the emulated "Pixel 7" (Mobile Chrome
- * project — real Android Chrome reports a reduced "Android 10; K" UA instead),
- * and Node-side supabase-js sign-ins from e2e/test-helpers.js.
- */
-export function isAutomatedClient(userAgent: string | null | undefined): boolean {
-  const ua = userAgent ?? ''
-  if (!ua.trim()) return true
-  return /HeadlessChrome\/|Pixel 7\b|^(node|undici|deno)/i.test(ua)
-}
-
-/** GitHub-hosted Actions runners live in Azure. */
-export function isGithubRunnerNetwork(info: IpInfo | null): boolean {
-  return /microsoft/i.test(info?.org ?? '')
-}
-
 export type Decision =
   | { action: 'alert'; reasons: string[] }
   | { action: 'quiet'; reason: string }
@@ -80,19 +63,14 @@ export type Decision =
  * - Session IP change: alert only if the network is unfamiliar (same session,
  *   so the device can't meaningfully change — but a stolen token would show
  *   up here from the thief's network).
- * - The E2E test account is muted only when it looks like the test runner:
- *   automated UA AND (GitHub runner network OR a network already known).
- *   Anything else on that account still alerts.
  */
 export function decideAlert(args: {
   event: AuthEvent
   device: string
   deviceKnown: boolean
   networkKnown: boolean
-  isTestAccount: boolean
-  ipInfo: IpInfo | null
 }): Decision {
-  const { event, device, deviceKnown, networkKnown, isTestAccount, ipInfo } = args
+  const { event, device, deviceKnown, networkKnown } = args
   if (event.type === 'user_created') {
     return { action: 'alert', reasons: ['A new account was created'] }
   }
@@ -109,14 +87,6 @@ export function decideAlert(args: {
     )
   }
   if (reasons.length === 0) return { action: 'quiet', reason: 'known device and network' }
-
-  if (
-    isTestAccount &&
-    isAutomatedClient(event.user_agent) &&
-    (networkKnown || isGithubRunnerNetwork(ipInfo))
-  ) {
-    return { action: 'quiet', reason: 'E2E test runner' }
-  }
 
   return { action: 'alert', reasons }
 }

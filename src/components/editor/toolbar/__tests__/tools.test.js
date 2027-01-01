@@ -1,38 +1,36 @@
 import { describe, it, expect } from 'vitest'
-import { TOOL_DEFINITIONS, CORE_GROUPS, EXTRA_GROUPS } from '../toolRegistry'
+import {
+  DESKTOP_GROUPS,
+  PHONE_TOOLS,
+  PHONE_TRAY_TOOLS,
+  TOOL_DEFINITIONS,
+} from '../toolRegistry'
+
+const desktopTools = DESKTOP_GROUPS.flatMap((group) => group.tools)
+const phoneTools = [...PHONE_TOOLS, ...PHONE_TRAY_TOOLS]
 
 describe('toolbar tool registry', () => {
-  const allGroupToolIds = [...CORE_GROUPS, ...EXTRA_GROUPS]
-    .filter((g) => !g.separator)
-    .flatMap((g) => g.tools)
-
-  it('every referenced tool ID resolves to a registered Component', () => {
-    for (const id of allGroupToolIds) {
-      expect(TOOL_DEFINITIONS[id], `missing tool definition for "${id}"`).toBeDefined()
-      expect(typeof TOOL_DEFINITIONS[id].Component).toBe('function')
+  it('only lays out tools that exist', () => {
+    for (const id of [...desktopTools, ...phoneTools]) {
+      expect(typeof TOOL_DEFINITIONS[id]?.Component, `missing tool "${id}"`).toBe('function')
     }
   })
 
-  it('group IDs are unique', () => {
-    const ids = [...CORE_GROUPS, ...EXTRA_GROUPS].map((g) => g.id)
-    expect(new Set(ids).size).toBe(ids.length)
+  it('shows each tool once per layout', () => {
+    expect(new Set(desktopTools).size).toBe(desktopTools.length)
+    expect(new Set(phoneTools).size).toBe(phoneTools.length)
   })
 
-  it('mobileOnly tools only appear in groups that exist on mobile (CORE)', () => {
-    const mobileOnlyIds = Object.entries(TOOL_DEFINITIONS)
-      .filter(([, def]) => def.mobileOnly)
-      .map(([id]) => id)
-    const extraIds = EXTRA_GROUPS.filter((g) => !g.separator).flatMap((g) => g.tools)
-    for (const id of mobileOnlyIds) {
-      expect(extraIds, `${id} should be in CORE, not EXTRA`).not.toContain(id)
-    }
+  it('puts every tool in the desktop toolbar', () => {
+    expect([...desktopTools].sort()).toEqual(Object.keys(TOOL_DEFINITIONS).sort())
   })
 
-  it('separator entries are well-formed', () => {
-    const separators = EXTRA_GROUPS.filter((g) => g.separator)
-    for (const sep of separators) {
-      expect(sep.id).toBeTruthy()
-      expect(sep.tools).toBeUndefined()
-    }
+  it('only leaves out of the phone toolbar what its picker button covers', () => {
+    const missing = Object.keys(TOOL_DEFINITIONS).filter((id) => !phoneTools.includes(id))
+    expect(missing.sort()).toEqual(['aiDaily', 'shading'])
+  })
+
+  it('leaves room for the expand button in the phone row of eight', () => {
+    expect(PHONE_TOOLS).toHaveLength(7)
   })
 })

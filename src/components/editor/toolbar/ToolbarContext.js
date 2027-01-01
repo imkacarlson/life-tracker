@@ -6,19 +6,15 @@ import { createContext, useContext } from 'react'
  *
  * Shape:
  *   isTouchOnly:                bool — mobile / touch device flag
- *   hasEditorTarget:                 bool — disables tools that need a doc
- *   controlsDisabled:           bool — broader disabled state
+ *   isPhoneLayout:              bool — one-row toolbar with a tray
+ *   controlsDisabled:           bool — true while a page is loading
  *   editorPanelRef:             ref  — editor scroll container (for find scroll)
- *   title:                      str  — used for export filename + copy header
+ *   title:                      str  — used for the export filename
  *   onImageUpload:              fn   — invoked by the image tool
  *   onAiDailyGenerate:          fn   — invoked by the AI Daily tool
  *   showAiDaily:                bool — gates AI group visibility
- *   toolbarDeepLinkHash:        str  — for the More menu's copy-link
- *   isCurrentDailySourcePage:       bool — More menu label state
- *   dailySourceSaving:          bool — More menu label state
- *   onSetDailySourcePage:           fn   — More menu enable predicate
- *   handleSetDailySourceFromToolbar fn   — More menu action
- *   contextMenuItems:           arr  — extra in-table items for More menu
+ *   pageActions:                arr  — what the More menu offers
+ *   tableActions:               arr  — what it adds inside a table
  *   openFind:                   fn   — provided by useFindBar
  */
 export const ToolbarContext = createContext(null)

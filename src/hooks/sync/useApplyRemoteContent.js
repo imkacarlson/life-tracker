@@ -39,6 +39,8 @@ export function useApplyRemoteContent({ editor, editorSession, hydrate, register
         session.status === 'ready' &&
         session.pageId === pageId
       if (!showingPage) return true
+      // The editor is about to be replaced with this page; try again next time.
+      if (currentEditor.options.sessionKey !== session.id) return false
 
       // ProseMirror documents are immutable, so a different object means an edit.
       const docBefore = currentEditor.state.doc

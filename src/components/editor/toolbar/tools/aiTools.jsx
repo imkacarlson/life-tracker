@@ -1,68 +1,49 @@
-import { useMemo, useRef, useState } from 'react'
-import { AiIcon } from '../../ToolbarIcons'
+import { AiIcon, ChevronDownIcon } from '../../ToolbarIcons'
 import { useEditorUIStore } from '../../../../stores/editorUIStore'
 import AiDailyPicker from '../AiDailyPicker'
 import { useToolbarContext } from '../ToolbarContext'
-import { useOutsideClick } from '../useOutsideClick'
+import { PopoverBtn } from './PopoverBtn'
 import { Btn } from './ToolButton'
 
+/** Writes today's AI Daily at the cursor. */
 export function AiDailyTool() {
-  const { hasEditorTarget, onAiDailyGenerate } = useToolbarContext()
+  const { onAiDailyGenerate } = useToolbarContext()
   const aiLoading = useEditorUIStore((s) => s.aiLoading)
-  const aiDailyDate = useEditorUIStore((s) => s.aiDailyDate)
-  const setAiDailyDate = useEditorUIStore((s) => s.setAiDailyDate)
-  const [open, setOpen] = useState(false)
-  const wrapRef = useRef(null)
-  const pickerRef = useRef(null)
-  const refs = useMemo(() => [wrapRef, pickerRef], [])
-  useOutsideClick({ isOpen: open, onClose: () => setOpen(false), refs })
-
-  const shiftDay = (delta) => {
-    setAiDailyDate((prev) => {
-      const next = new Date(prev)
-      next.setDate(next.getDate() + delta)
-      return next
-    })
-  }
-
-  const onDateChange = (dateString) => {
-    const parsed = new Date(dateString + 'T00:00:00')
-    if (!isNaN(parsed.getTime())) setAiDailyDate(parsed)
-  }
-
-  const disabled = !hasEditorTarget || aiLoading
 
   return (
-    <div className="ai-daily-control" ref={wrapRef}>
-      <Btn
-        disabled={disabled}
-        className="toolbar-btn-ai"
-        onActivate={onAiDailyGenerate}
-        title={aiLoading ? 'Generating...' : 'AI Daily'}
-        ariaLabel="AI Daily"
-      >
-        <AiIcon />
-        <span className="toolbar-btn-label toolbar-btn-ai-label">
-          {aiLoading ? '...' : 'AI'}
-        </span>
-      </Btn>
-      <Btn
-        disabled={disabled}
-        className="toolbar-btn-caret"
-        onActivate={() => setOpen((prev) => !prev)}
-        ariaLabel="Pick date for AI Daily"
-      >
-        ▾
-      </Btn>
-      {open && (
+    <Btn
+      disabled={aiLoading}
+      className="toolbar-btn-ai"
+      onActivate={() => onAiDailyGenerate(new Date())}
+      title={aiLoading ? 'Writing AI Daily\u2026' : 'AI Daily for today'}
+    >
+      <AiIcon />
+      <span className="toolbar-btn-label">{aiLoading ? '\u2026' : 'AI'}</span>
+    </Btn>
+  )
+}
+
+/** The same for a day you pick. On a phone this is the only AI Daily button. */
+export function AiDailyDateTool() {
+  const { isPhoneLayout, onAiDailyGenerate } = useToolbarContext()
+  const aiLoading = useEditorUIStore((s) => s.aiLoading)
+
+  return (
+    <PopoverBtn
+      disabled={aiLoading}
+      title={isPhoneLayout ? 'AI Daily' : 'AI Daily for another day'}
+      className={isPhoneLayout ? 'toolbar-btn-ai' : 'toolbar-btn-caret'}
+      buttonContent={isPhoneLayout ? <AiIcon /> : <ChevronDownIcon />}
+      popoverLabel="AI Daily"
+    >
+      {(close) => (
         <AiDailyPicker
-          pickerRef={pickerRef}
-          date={aiDailyDate}
-          onPrevDay={() => shiftDay(-1)}
-          onNextDay={() => shiftDay(1)}
-          onDateChange={onDateChange}
+          onGenerate={(date) => {
+            close()
+            onAiDailyGenerate(date)
+          }}
         />
       )}
-    </div>
+    </PopoverBtn>
   )
 }

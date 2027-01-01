@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import {
-  findRemovedImagePaths,
   collectAllImagePaths,
   collectImagePathsForCleanup,
 } from '../imageCleanup'
@@ -12,44 +11,6 @@ const makeDoc = (...imagePaths) => ({
     type: 'image',
     attrs: { storagePath: p, src: null },
   })),
-})
-
-const emptyDoc = { type: 'doc', content: [{ type: 'paragraph' }] }
-
-describe('findRemovedImagePaths', () => {
-  it('returns removed paths when an image is deleted', () => {
-    const old = makeDoc('images/a.png', 'images/b.png')
-    const next = makeDoc('images/a.png')
-    expect(findRemovedImagePaths(old, next)).toEqual(['images/b.png'])
-  })
-
-  it('returns empty array when images are the same', () => {
-    const doc = makeDoc('images/a.png', 'images/b.png')
-    expect(findRemovedImagePaths(doc, doc)).toEqual([])
-  })
-
-  it('returns empty array when old content has no images', () => {
-    expect(findRemovedImagePaths(emptyDoc, makeDoc('images/new.png'))).toEqual([])
-  })
-
-  it('returns all old paths when new content is empty', () => {
-    const old = makeDoc('images/a.png', 'images/b.png')
-    expect(findRemovedImagePaths(old, emptyDoc)).toEqual(['images/a.png', 'images/b.png'])
-  })
-
-  it('returns empty array for null/undefined inputs (error path)', () => {
-    expect(findRemovedImagePaths(null, null)).toEqual([])
-    expect(findRemovedImagePaths(undefined, undefined)).toEqual([])
-  })
-
-  it('handles multiple removals', () => {
-    const old = makeDoc('images/a.png', 'images/b.png', 'images/c.png')
-    const next = makeDoc('images/b.png')
-    const removed = findRemovedImagePaths(old, next)
-    expect(removed).toContain('images/a.png')
-    expect(removed).toContain('images/c.png')
-    expect(removed).not.toContain('images/b.png')
-  })
 })
 
 describe('collectAllImagePaths', () => {

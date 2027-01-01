@@ -1,7 +1,7 @@
 @import './base.css';
 @import './layout.css';
 @import './toolbar.css';
-@import './menus-modals.css';
+@import './popups.css';
 @import './editor.css';
 @import './italic-caret.css';
 @import './responsive.css';

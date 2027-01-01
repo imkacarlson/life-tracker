@@ -8,7 +8,7 @@
 
 ## Aesthetic Direction
 - **Direction:** Warm Industrial — function-first but not sterile. A well-lit workspace with natural materials.
-- **Decoration level:** Minimal — typography, spacing, and one accent color do all the work. No gradients, no decorative shadows, no visual noise.
+- **Decoration level:** Minimal — typography, spacing, and one accent color do all the work. No gradients, no decorative shadows, no visual noise. The one shadow (`--shadow-float`) is only for things that really float over the page: menus, pickers, dialogs, notices and a sidebar item being dragged.
 - **Mood:** The app should feel like a tool you reach for, not software you tolerate. Warm, personal, focused.
 - **Key differentiators:** Warm stone neutrals instead of cool grays; teal accent instead of the standard blue.
 
@@ -20,7 +20,7 @@
 - **Loading:** Satoshi via Fontshare CDN (`https://api.fontshare.com/v2/css?f[]=satoshi@400,500,600,700&display=swap`), Instrument Sans and JetBrains Mono via Google Fonts.
 - **Scale:**
   - 2xl: 32px / 2rem — Page titles (Satoshi 700)
-  - xl: 24px / 1.5rem — Section headings (Satoshi 700)
+  - xl: 24px / 1.5rem — Section headings, and Heading 1 inside a page (Satoshi 700)
   - lg: 18px / 1.125rem — Category headers (Satoshi 600)
   - base: 15px / 0.9375rem — Body text, editor content (Instrument Sans 400)
   - sm: 13px / 0.8125rem — Sidebar labels, metadata, timestamps (Instrument Sans 500)
@@ -73,7 +73,7 @@
 - **Border radius:**
   - sm: 4px — toolbar buttons, small controls
   - md: 8px — inputs, dropdowns, cards
-  - lg: 12px — modals, large cards, section tabs
+  - lg: 12px — dialogs, large cards
   - full: 9999px — badges, pills, theme toggle
 
 ## Motion
@@ -99,12 +99,31 @@
   </svg>
   ```
 
-## Mobile Toolbar (Issue #35)
-- **Pattern:** Collapsible toolbar with sticky single row
-- **Collapsed state (default):** 6 core actions — Bold, Italic, Heading, Bullet List, Link, Undo — plus expand chevron (▾)
-- **Expanded state:** Full toolbar wraps to multiple rows, chevron flips (▴)
-- **Transition:** Medium duration (300ms), height animation with ease-out
-- **Rationale:** Reclaims ~40px of vertical space for content on mobile. Core 6 actions cover 90%+ of mobile editing. Full toolbar is one tap away.
+## Toolbar
+The tool lists live in `src/components/editor/toolbar/toolRegistry.js`.
+
+- **Desktop:** One row of related groups with a thin line between them. Anything that only appears sometimes, like cell shading, goes last so the other buttons never move.
+- **Phone:** A fixed bottom row of seven tools plus an up arrow: bold, strikethrough, highlight, bullets, outdent, indent, undo. The arrow opens a tray above the row. Both use the same eight equal columns, so the buttons line up and are at least 44px tall.
+- Opening the tray doesn't animate, and the toolbar stays on screen while pages switch.
+
+## Popups
+All popups use the shared pieces in `src/components/ui/`. Don't use the browser's `alert`, `confirm` or `prompt`.
+
+- **Popover:** menus and pickers, placed next to the button that opened them. 8px radius. Menus are one flat list with thin lines between groups, never a menu that opens from a menu.
+- **Dialog:** anything that needs an answer, centered. 12px radius. The title asks the question and the button says what it does ("Delete page", not "OK"). Destructive buttons are red.
+- **Notice:** a short message over the header, where it hides neither the save status nor the toolbar. Something to read stays 8 seconds and can be dismissed, a confirmation like "Link copied" stays 2.5 seconds, and progress like "Writing AI Daily…" stays until it's finished. Show one with `src/stores/noticeStore.js`.
+- Back on the phone and Escape on the laptop close the popup on top. Going to another page closes it too.
+
+## Save status
+The line under the title says one of these. The wording lives in `src/utils/saveStatus.js`.
+
+- **Muted:** "Saved", "Saving…", "Checking for changes…"
+- **Warning color:** "Only saved on this device", "Not saved yet, still trying", "Changed on another device"
+
+## Sidebar
+- The two buttons at the bottom name where the new item will go ("+ New page in Work").
+- Dragging moves an item among its siblings only, and saves once, when you let go. Escape puts it back.
+- On a phone, rows and the two bottom buttons are at least 44px tall, and the drawer opens with the current page in view.
 
 ## CSS Custom Properties
 ```css
@@ -154,6 +173,9 @@
   --radius-lg: 12px;
   --radius-full: 9999px;
 
+  /* Floating things only */
+  --shadow-float: 0 4px 16px rgba(28, 25, 23, 0.14);
+
   /* Motion */
   --duration-micro: 80ms;
   --duration-short: 150ms;
@@ -161,12 +183,6 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 ```
-
-## Preview Page
-The design system preview (with rendered fonts, colors, mockups, and mobile toolbar) is at:
-`/tmp/design-consultation-preview-1774395879.html`
-
-To regenerate, copy the preview HTML from the git history or re-run `/design-consultation`.
 
 ## Decisions Log
 | Date | Decision | Rationale |
@@ -181,3 +197,8 @@ To regenerate, copy the preview HTML from the git history or re-run `/design-con
 | 2026-09-07 | Lighter outlined desktop toolbar | Separate controls from content without a heavy gray slab; preserve the white mobile bottom toolbar. |
 | 2026-09-13 | Docked toolbar changes paint only, never layout | Swapping the gutter onto the toolbar when pinned changed its content width, flipping it between one and two rows. The height change fed back into scroll position and flickered the toolbar ~120x/sec. Identical geometry in both states makes the loop impossible. |
 | 2026-09-13 | Tighter desktop toolbar spacing (group padding 1px, gaps 3px) | Reclaims ~27px so the full control set stays on one row at desktop width even with the table-only cell-shading buttons present. Mobile keeps its roomier spacing. |
+| 2027-01-01 | Phone toolbar: eight equal columns, with the extra tools in a tray above | The expanded toolbar wrapped into uneven rows. One grid keeps every button lined up and easy to tap. |
+| 2027-01-01 | One set of popups (Popover, Dialog, Notice) | Menus and pop-ups each had their own look, and some were the browser's own. Shared pieces look and close the same way everywhere. |
+| 2027-01-01 | Table actions listed directly in the right-click menu | They used to open to the side and closed before the mouse got there. |
+| 2027-01-01 | Heading 1 in a page is smaller than the page title | They were the same size, so a page looked like it had two titles. |
+| 2027-01-01 | Desktop toolbar groups separated by thin lines | Easier to scan, and nothing shifts when table tools appear. |

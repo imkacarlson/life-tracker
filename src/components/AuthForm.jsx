@@ -3,14 +3,18 @@ import { useState } from 'react'
 function AuthForm({ onSignIn, message }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [signingIn, setSigningIn] = useState(false)
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault()
-    onSignIn(email, password)
+    if (signingIn) return
+    setSigningIn(true)
+    await onSignIn(email, password)
+    setSigningIn(false)
   }
 
   return (
-    <div className="app app-auth">
+    <div className="app-page">
       <h1>Life Tracker</h1>
       <div className="card">
         <h2>Sign in</h2>
@@ -19,6 +23,7 @@ function AuthForm({ onSignIn, message }) {
             Email
             <input
               type="email"
+              autoComplete="username"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@example.com"
@@ -29,18 +34,23 @@ function AuthForm({ onSignIn, message }) {
             Password
             <input
               type="password"
+              autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="Your password"
               required
             />
           </label>
           <div className="actions">
-            <button type="submit">Sign in</button>
+            <button type="submit" disabled={signingIn}>
+              {signingIn ? 'Signing in\u2026' : 'Sign in'}
+            </button>
           </div>
         </form>
-        <p className="subtle">Need access? Contact the admin.</p>
-        {message && <p className="message">{message}</p>}
+        {message && (
+          <p className="message" role="alert">
+            {message}
+          </p>
+        )}
       </div>
     </div>
   )

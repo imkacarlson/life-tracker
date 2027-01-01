@@ -138,7 +138,7 @@ describe('getNavigationTargetStatus', () => {
     })).toEqual({ type: 'wait' })
   })
 
-  it('marks failed or absent page metadata as missing', () => {
+  it('tells a failed page list apart from a page that is gone', () => {
     const target = { notebookId: 'nb-2', sectionId: 'sec-2', pageId: 'pg-2' }
 
     expect(getNavigationTargetStatus({
@@ -146,7 +146,7 @@ describe('getNavigationTargetStatus', () => {
       notebooks,
       sections,
       sectionPageCache: { 'sec-2': { status: 'error', pages: [], error: 'network error' } },
-    })).toEqual({ type: 'missing' })
+    })).toEqual({ type: 'loadFailed' })
 
     expect(getNavigationTargetStatus({
       target: { ...target, pageId: 'pg-missing' },

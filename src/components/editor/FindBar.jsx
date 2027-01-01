@@ -1,10 +1,14 @@
+import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from './ToolbarIcons'
+
+const describeMatches = ({ query, matches, index }) => {
+  if (!query) return ''
+  return matches.length > 0 ? `${index + 1} of ${matches.length}` : 'No matches'
+}
+
 function FindBar({
   inputRef,
   findQuery,
   findStatus,
-  aiSearchMode,
-  aiSearchLoading,
-  onToggleAiMode,
   onFindQueryChange,
   onFindPrev,
   onFindNext,
@@ -12,20 +16,13 @@ function FindBar({
 }) {
   return (
     <div className="find-bar">
-      <button
-        type="button"
-        className={`find-ai-toggle${aiSearchMode ? ' active' : ''}`}
-        onClick={onToggleAiMode}
-        aria-pressed={aiSearchMode}
-        title={aiSearchMode ? 'AI find on — searching by meaning' : 'AI find off — exact text only'}
-      >
-        AI
-      </button>
       <input
         ref={inputRef}
+        autoFocus
         type="text"
         className="find-input"
-        placeholder={aiSearchMode ? 'Describe what to find' : 'Find in tracker'}
+        placeholder="Find in page"
+        aria-label="Find in page"
         value={findQuery}
         onChange={(event) => onFindQueryChange(event.target.value)}
         onKeyDown={(event) => {
@@ -44,24 +41,43 @@ function FindBar({
             onFindNext()
           } else if (event.key === 'Escape') {
             event.preventDefault()
+            // Escape closes only this, not what is behind it (Settings).
+            event.stopPropagation()
             onClose()
           }
         }}
       />
-      {aiSearchMode && aiSearchLoading && (
-        <span className="find-ai-spinner" aria-label="Thinking" title="Thinking…" />
-      )}
-      <span className="find-count">
-        {findStatus.matches.length > 0 ? findStatus.index + 1 : 0} of {findStatus.matches.length}
+      <span className="find-count" role="status">
+        {describeMatches(findStatus)}
       </span>
-      <button type="button" onClick={onFindPrev} disabled={findStatus.matches.length === 0}>
-        Prev
+      <button
+        type="button"
+        className="toolbar-btn"
+        aria-label="Previous match"
+        title="Previous match"
+        onClick={onFindPrev}
+        disabled={findStatus.matches.length === 0}
+      >
+        <ChevronUpIcon />
       </button>
-      <button type="button" onClick={onFindNext} disabled={findStatus.matches.length === 0}>
-        Next
+      <button
+        type="button"
+        className="toolbar-btn"
+        aria-label="Next match"
+        title="Next match"
+        onClick={onFindNext}
+        disabled={findStatus.matches.length === 0}
+      >
+        <ChevronDownIcon />
       </button>
-      <button type="button" className="ghost" onClick={onClose}>
-        Close
+      <button
+        type="button"
+        className="toolbar-btn"
+        aria-label="Close find"
+        title="Close find"
+        onClick={onClose}
+      >
+        <CloseIcon />
       </button>
     </div>
   )

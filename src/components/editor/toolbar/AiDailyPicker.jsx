@@ -1,23 +1,41 @@
-function AiDailyPicker({ pickerRef, date, onPrevDay, onNextDay, onDateChange }) {
+import { useState } from 'react'
+
+function AiDailyPicker({ onGenerate }) {
+  const [date, setDate] = useState(() => new Date())
+
+  const moveBy = (days) => {
+    const next = new Date(date)
+    next.setDate(next.getDate() + days)
+    setDate(next)
+  }
+
+  const handleDateInput = (event) => {
+    const next = new Date(`${event.target.value}T00:00:00`)
+    if (!Number.isNaN(next.getTime())) setDate(next)
+  }
+
   return (
-    <div className="ai-daily-picker" ref={pickerRef}>
-      <div className="ai-daily-date-nav">
-        <button type="button" onClick={onPrevDay}>&#8249;</button>
-        <span className="ai-daily-date-label">
-          {date.toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })}
+    <div className="ai-daily-picker">
+      <div className="ai-daily-date">
+        <button type="button" className="ghost" aria-label="Day before" onClick={() => moveBy(-1)}>
+          &#8249;
+        </button>
+        <span>
+          {date.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}
         </span>
-        <button type="button" onClick={onNextDay}>&#8250;</button>
+        <button type="button" className="ghost" aria-label="Day after" onClick={() => moveBy(1)}>
+          &#8250;
+        </button>
       </div>
       <input
         type="date"
+        aria-label="Date"
         value={date.toLocaleDateString('en-CA')}
-        onChange={(e) => onDateChange(e.target.value)}
-        className="ai-daily-date-input"
+        onChange={handleDateInput}
       />
+      <button type="button" onClick={() => onGenerate(date)}>
+        Write AI Daily
+      </button>
     </div>
   )
 }

@@ -32,24 +32,16 @@ export function clampZoom(zoom) {
 }
 
 /**
- * Calculate the new scroll position to keep the pinch midpoint
- * visually fixed after a zoom change.
+ * How far to scroll after a zoom step so the text under the pinch stays put.
  *
- * @param {number} scrollY - current window.scrollY
- * @param {number} midY - pinch midpoint Y in viewport coords
+ * @param {number} contentTop - top of the zoomed content, in viewport coords
+ * @param {number} midY - pinch midpoint Y, in viewport coords
  * @param {number} oldZoom - zoom level before this step
  * @param {number} newZoom - zoom level after this step
- * @returns {number} new scrollY value
  */
-export function anchoredScrollY(scrollY, midY, oldZoom, newZoom) {
-  return ((scrollY + midY) / oldZoom) * newZoom - midY
-}
-
-/**
- * Same as anchoredScrollY but for the X axis.
- */
-export function anchoredScrollX(scrollX, midX, oldZoom, newZoom) {
-  return ((scrollX + midX) / oldZoom) * newZoom - midX
+export function zoomScrollDelta(contentTop, midY, oldZoom, newZoom) {
+  const distanceIntoContent = midY - contentTop
+  return distanceIntoContent * (newZoom / oldZoom - 1)
 }
 
 export { MIN_ZOOM, MAX_ZOOM }

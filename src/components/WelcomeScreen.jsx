@@ -1,33 +1,20 @@
 function WelcomeScreen({ session, onCreateNotebook, onSignOut }) {
   return (
-    <div className="app">
-      <header className="topbar">
-        <div>
-          <h1>Life Tracker</h1>
-          <p className="subtle">Signed in as {session.user.email}</p>
-        </div>
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className="ghost settings-button"
-            disabled
-          >
-            Settings
-          </button>
-          <button className="secondary" onClick={onSignOut}>
-            Log out
-          </button>
-        </div>
-      </header>
-      <div className="welcome">
-        <div className="card">
-          <h2>Create your first notebook</h2>
-          <p className="subtle">
-            Notebooks group your trackers. Create one to start organizing your sections and pages.
-          </p>
-          <button onClick={onCreateNotebook}>New notebook</button>
-        </div>
+    <div className="app-page">
+      <h1>Life Tracker</h1>
+      <div className="card">
+        <h2>Create your first notebook</h2>
+        <p className="subtle">A notebook holds sections, and each section holds your pages.</p>
+        <button type="button" onClick={onCreateNotebook}>
+          New notebook
+        </button>
       </div>
+      <p className="subtle">
+        Signed in as {session.user.email}{' '}
+        <button type="button" className="ghost" onClick={onSignOut}>
+          Sign out
+        </button>
+      </p>
     </div>
   )
 }

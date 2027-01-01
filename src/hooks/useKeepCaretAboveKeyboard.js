@@ -42,10 +42,6 @@ export function shouldKeepCaretAboveKeyboard({ keyboardShown, editorFocused }) {
  * no-ops once the caret is in-band, and self-terminates at the deadline — it
  * does not fight intentional user panning that keeps the caret visible.
  *
- * The toolbar lift (useMobileToolbarTransform) is also rAF-scheduled off the
- * same resize event; running every frame means the toolbar's lifted transform
- * is read on subsequent ticks, so getToolbarSafeBounds sees its settled rect.
- *
  * No-ops on desktop / non-touch (`enabled` false) or where visualViewport is
  * absent.
  *
