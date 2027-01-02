@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
-import { TextSelection } from '@tiptap/pm/state'
+import { Selection, TextSelection } from '@tiptap/pm/state'
 import { getEditorScrollSurface } from '../utils/scrollIntoViewWithToolbar'
 import { isKeyboardShown } from '../utils/keyboardShown'
 import { didLastJumpLand } from '../utils/navigationHelpers'
@@ -162,10 +162,12 @@ export function useScrollRestoration({
   const restoreEditorSelection = useCallback((selection) => {
     const currentEditor = editorRef.current
     if (!currentEditor || currentEditor.isDestroyed || !selection) return
-    // You already clicked into the page; don't move the cursor from there.
-    if (currentEditor.isFocused) return
     const doc = currentEditor.state?.doc
     if (!doc) return
+    // A page opens with the cursor at its start. If it is anywhere else, you
+    // already clicked or typed in the page, so leave it there. (Checking for focus
+    // doesn't work: on a laptop the app itself focuses every page it opens.)
+    if (!currentEditor.state.selection.eq(Selection.atStart(doc))) return
     const max = doc.content.size
     const clampPos = (value) => Math.max(0, Math.min(max, Number(value)))
     const from = clampPos(selection.from)
