@@ -44,7 +44,7 @@ Keep those connectors working when changing the editor schema, `templateHelpers.
 
 ## Testing
 
-**Vitest** unit tests cover pure logic and run on every PR. There is no browser test suite; check UI changes by hand or with the Playwright MCP server.
+**Vitest** unit tests cover pure logic. A small set of **browser checks** covers the few flows that have really broken or could lose writing. Both run on every PR. Check other UI changes by hand or with the Playwright MCP server.
 
 ### Unit tests (Vitest)
 
@@ -57,6 +57,20 @@ Unit tests live in `src/utils/__tests__/`. They cover pure functions that take p
 - `draftHelpers.test.js` — detectConflict
 
 **When to write a unit test:** If the function takes plain JS objects (or ProseMirror state) and returns data without requiring a browser or Tiptap editor view — unit test it.
+
+### Browser checks (Playwright)
+
+`browser-checks/` holds 12 checks that click through the built app in Chrome, at laptop and phone size. They talk to `fake-supabase.js`, a small in-memory stand-in, so they need no account, secrets or internet, and never touch real data.
+
+Keep this set small. It replaced a large end-to-end suite that was slow and broke with every redesign:
+
+- Add a check only after a real bug, or for something that could lose writing. Formatting, colors, menus and layout don't belong here.
+- The whole set should finish in about two minutes on GitHub.
+- There are no retries. A check that fails at random gets fixed or deleted.
+- Check what the person sees (words on screen, what got saved), not class names or exact pixels.
+- Before trusting a new check, break the app on purpose and see it fail.
+
+If the app starts using something new from Supabase, the fake answers with an error that names what is missing. Add it there.
 
 ### ProseMirror boundary
 
@@ -73,6 +87,7 @@ Logic used by more than one edge function lives in `supabase/functions/_shared/`
 - `npm run dev` - Start dev server (binds to 0.0.0.0 — accessible from phone on same network)
 - `npm run build` - Production build
 - `npm run test:unit` - Run Vitest unit tests
+- `npm run test:browser` - Run the browser checks (uses the installed Chrome)
 
 ## MCP Servers
 

@@ -21,10 +21,12 @@ supabase/.temp/
 # GitHub App credentials
 gha-creds-*.json
 
-# Leftovers from the removed Playwright suite. Still ignored because old
-# checkouts can hold test credentials and sessions here.
+# Reports from the browser checks
 test-results/
 playwright-report/
+
+# Leftovers from the old end-to-end suite. Still ignored because old checkouts
+# can hold test credentials and sessions here.
 .env.test
 playwright/.auth/
 

@@ -31,9 +31,18 @@ export default defineConfig([
   {
     // The main rule set defaults to browser globals for React. Add Node's
     // runtime globals for server code, scripts, tests, and tool configuration.
-    files: ['api/**/*.js', 'scripts/**/*.js', '*.config.js'],
+    files: ['api/**/*.js', 'browser-checks/**/*.js', 'scripts/**/*.js', '*.config.js'],
     languageOptions: {
       globals: globals.node,
+    },
+  },
+  {
+    // Playwright hands out what a check needs through a function it calls `use`,
+    // which looks like a React hook but isn't one.
+    files: ['browser-checks/**/*.js'],
+    rules: {
+      'no-empty-pattern': 'off',
+      'react-hooks/rules-of-hooks': 'off',
     },
   },
 ])
