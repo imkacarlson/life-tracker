@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { normalizeContent } from '../utils/contentHelpers'
+import { normalizeContent, withBlankLastLine } from '../utils/contentHelpers'
 import {
   computeSessionMode,
   computeSessionStatusSync,
@@ -131,7 +131,7 @@ export function useEditorSession({
         pageId: mode === 'page' ? activePageId : null,
         mode,
         title: activePage?.title ?? '',
-        content: hydratedContent,
+        content: withBlankLastLine(hydratedContent),
         status: 'ready',
       })
     }

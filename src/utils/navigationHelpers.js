@@ -50,6 +50,7 @@ export const updateHash = (hash, mode = 'replace') => {
 const DEEP_LINK_TARGET_CLASS = 'deep-link-target'
 const DEEP_LINK_TARGET_STYLE_ID = 'deep-link-target-style'
 let activeDeepLinkBlockId = null
+let lastJumpLanded = false
 
 const clearDeepLinkHighlightInDocument = () => {
   document.querySelectorAll(`.${DEEP_LINK_TARGET_CLASS}`).forEach((node) => {
@@ -118,33 +119,49 @@ export const clearDeepLinkHighlight = () => {
   clearDeepLinkSelectionActiveClass()
 }
 
-export const scrollToBlock = (blockId, attempts = 0) => {
+const landOnBlock = (blockId) => {
   const target = applyDeepLinkHighlight(blockId)
-  if (target) {
-    activeDeepLinkBlockId = blockId
-    // Arm the block as a real text selection so toolbar toggles, copy/paste, and
-    // shortcuts act on it. Runs once per landing (the retry refreshes below call
-    // applyDeepLinkHighlight directly, not scrollToBlock).
-    deepLinkSelectionApplier?.(blockId)
+  if (!target) return false
+
+  activeDeepLinkBlockId = blockId
+  // Arm the block as a real text selection so toolbar toggles, copy/paste, and
+  // shortcuts act on it. Runs once per landing (the retry refreshes below call
+  // applyDeepLinkHighlight directly, not landOnBlock).
+  deepLinkSelectionApplier?.(blockId)
+  requestAnimationFrame(() => {
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        scrollDeepLinkTargetIntoView(target)
-      })
+      scrollDeepLinkTargetIntoView(target)
     })
-    ;[80, 200, 400].forEach((delay) => {
-      setTimeout(() => {
-        if (activeDeepLinkBlockId !== blockId) return
-        const refreshed = applyDeepLinkHighlight(blockId)
-        if (!refreshed) return
-        if (delay <= 200) {
-          scrollDeepLinkTargetIntoView(refreshed)
-        }
-      }, delay)
-    })
-    return true
-  } else if (attempts < 10) {
-    setTimeout(() => scrollToBlock(blockId, attempts + 1), 50)
-    return false
-  }
-  return false
+  })
+  ;[80, 200, 400].forEach((delay) => {
+    setTimeout(() => {
+      if (activeDeepLinkBlockId !== blockId) return
+      const refreshed = applyDeepLinkHighlight(blockId)
+      if (!refreshed) return
+      if (delay <= 200) {
+        scrollDeepLinkTargetIntoView(refreshed)
+      }
+    }, delay)
+  })
+  return true
 }
+
+/**
+ * Scroll to a block and highlight it. The page may still be drawing, so keep
+ * looking for half a second.
+ *
+ * @returns {Promise<boolean>} false if the block isn't on the page
+ */
+export const scrollToBlock = async (blockId) => {
+  lastJumpLanded = false
+  let landed = landOnBlock(blockId)
+  for (let attempt = 0; attempt < 10 && !landed; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    landed = landOnBlock(blockId)
+  }
+  if (landed) lastJumpLanded = true
+  return landed
+}
+
+/** Whether the last jump found its block, rather than one that was deleted. */
+export const didLastJumpLand = () => lastJumpLanded

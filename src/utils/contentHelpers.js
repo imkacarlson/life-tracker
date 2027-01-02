@@ -5,6 +5,17 @@ export const normalizeContent = (content) => {
   return EMPTY_DOC
 }
 
+/**
+ * The editor keeps an empty line after a list or table that ends a page, and
+ * adds it at your first tap. That counted as an edit, and on a phone it broke
+ * the toolbar tap it happened in. So give it to the editor up front.
+ */
+export const withBlankLastLine = (content) => {
+  const lastBlock = content.content?.at(-1)
+  if (!lastBlock || lastBlock.type === 'paragraph') return content
+  return { ...content, content: [...content.content, { type: 'paragraph' }] }
+}
+
 export const collectStoragePaths = (node, paths) => {
   if (!node) return
   if (node.type === 'image' && node.attrs?.storagePath) {

@@ -332,9 +332,19 @@ export const useNavigation = ({
     }
     if (!editorReady) return
 
-    requestAnimationFrame(() => {
-      const found = scrollToBlock(pendingTarget.blockId)
-      if (found) clearPendingTargetAfterDeepLinkScroll(pendingTarget)
+    requestAnimationFrame(async () => {
+      const found = await scrollToBlock(pendingTarget.blockId)
+      // You may have gone somewhere else while it was looking.
+      if (!sameNavigationTarget(pendingTargetRef.current, pendingTarget)) return
+      if (found) {
+        clearPendingTargetAfterDeepLinkScroll(pendingTarget)
+      } else {
+        // The line was deleted. Stay on its page, which opens like any other.
+        hashBlockRef.current = null
+        clearDeepLinkHighlight()
+        clearPendingTarget()
+        showNotice('That line no longer exists.')
+      }
     })
   }, [
     session,

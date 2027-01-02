@@ -41,6 +41,9 @@ export function useEditorFocusRecovery({
   const resumeLockedRef = useRef(false)
 
   // Effect 1: touch guard / deep-link guard → enable/disable editing + focus routing
+  //
+  // Every setEditable here passes emitUpdate=false. An 'update' event triggers
+  // autosave, so without it just opening a page would save it again.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return
     if (isLoading || editorSessionMode === 'settings') return
@@ -53,15 +56,13 @@ export function useEditorFocusRecovery({
       isTouchDevice && (deepLinkFocusGuard || touchNavigationGuard)
     if (suppressProgrammaticFocus) {
       pendingDesktopDeepLinkRecoveryRef.current = false
-      editor.setEditable(false)
+      editor.setEditable(false, false)
       getMountedEditorView(editor)?.dom.blur()
       requestAnimationFrame(() => {
         getMountedEditorView(editor)?.dom.blur()
       })
       return
     }
-    // The lock and unlock pass emitUpdate=false: an 'update' event triggers
-    // autosave, which here would queue a save of the stale copy we are guarding.
     if (resumeSyncing) {
       if (!resumeLockedRef.current) {
         resumeLockedRef.current = true
@@ -96,13 +97,13 @@ export function useEditorFocusRecovery({
       pendingEditTapRef.current = null
     }
     if (handledInEditorTap) {
-      editor.setEditable(true)
+      editor.setEditable(true, false)
       requestAnimationFrame(() => {
         getMountedEditorView(editor)?.focus()
       })
       return
     }
-    editor.setEditable(true)
+    editor.setEditable(true, false)
   }, [editor, isLoading, editorSessionMode, deepLinkFocusGuard, touchNavigationGuard, pendingEditTapRef, resumeSyncing])
 
   // Effect 2: desktop deep-link click recovery

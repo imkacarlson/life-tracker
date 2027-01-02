@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { normalizeContent } from '../../utils/contentHelpers'
+import { normalizeContent, withBlankLastLine } from '../../utils/contentHelpers'
 import { getMountedEditorView } from '../../utils/editorView'
+import { replaceChangedPart } from '../../utils/replaceChangedPart'
 
 /**
  * Lets usePages push another device's version of a page into the open editor.
@@ -51,14 +52,12 @@ export function useApplyRemoteContent({ editor, editorSession, hydrate, register
 
       const view = getMountedEditorView(currentEditor)
       if (!view) return true
-      const nextDoc = currentEditor.schema.nodeFromJSON(hydrated)
-      const tr = currentEditor.state.tr
-        .replaceWith(0, currentEditor.state.doc.content.size, nextDoc.content)
-        // Not an edit of ours: don't autosave it, and don't let undo step back
-        // into the stale copy.
-        .setMeta('preventUpdate', true)
-        .setMeta('addToHistory', false)
-      view.dispatch(tr)
+      const nextDoc = currentEditor.schema.nodeFromJSON(withBlankLastLine(hydrated))
+      const tr = replaceChangedPart(currentEditor.state, nextDoc)
+      if (!tr) return true
+      // Not an edit of ours: don't autosave it, and don't let undo step back
+      // into the stale copy.
+      view.dispatch(tr.setMeta('preventUpdate', true).setMeta('addToHistory', false))
       return true
     })
     return () => register(null)
