@@ -202,7 +202,8 @@ function App() {
     sectionPageCache,
     sectionsLoading: sectionsLoading || sectionsLoadFailed,
     loadSectionPagesMeta,
-    editorReady: editorSession.status === 'ready',
+    // The page you came from stays up for a moment, so check whose text this is.
+    editorReady: editorSession.status === 'ready' && editorSession.pageId === activePageId,
     flushSaveForPage,
     setDeepLinkFocusGuard: setDeepLinkFocusGuardValue,
   })

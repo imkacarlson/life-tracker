@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { TextSelection } from '@tiptap/pm/state'
 import { getEditorScrollSurface } from '../utils/scrollIntoViewWithToolbar'
 import { isKeyboardShown } from '../utils/keyboardShown'
+import { didLastJumpLand } from '../utils/navigationHelpers'
 import { readStoredScrollPositions, saveStoredScrollPositions } from '../utils/storage'
 
 // Debounce only the sessionStorage write — the in-memory map updates on every
@@ -68,7 +69,8 @@ export function useScrollRestoration({
   const pageIdRef = useRef(pageId)
   const editorRef = useRef(editor)
   const zoomRef = useRef(zoomLevel)
-  const previousSkipRef = useRef(skip)
+  // The page a link jump is moving on, until that jump is done.
+  const linkJumpPageRef = useRef(null)
 
   // Mirror the latest props into refs so the long-lived scroll listener and the
   // restore guards read current values without re-subscribing every change.
@@ -160,6 +162,8 @@ export function useScrollRestoration({
   const restoreEditorSelection = useCallback((selection) => {
     const currentEditor = editorRef.current
     if (!currentEditor || currentEditor.isDestroyed || !selection) return
+    // You already clicked into the page; don't move the cursor from there.
+    if (currentEditor.isFocused) return
     const doc = currentEditor.state?.doc
     if (!doc) return
     const max = doc.content.size
@@ -220,20 +224,21 @@ export function useScrollRestoration({
     }
   }, [editor, pageId, ready, skip, captureCurrentState, flushPersist])
 
-  // Once a deep-link jump finishes owning scroll, treat the landed offset as
-  // the page's new remembered position for ordinary later navigation.
-  useEffect(() => {
-    const wasSkipping = previousSkipRef.current
-    previousSkipRef.current = skip
-    if (!wasSkipping || skip || !ready || !pageId) return
-    captureCurrentState({ immediate: true, force: true })
-  }, [skip, ready, pageId, captureCurrentState])
-
   // --- Restore on page change ---------------------------------------------
   // A layout effect, so a new page is never painted at the old page's offset.
   useLayoutEffect(() => {
-    if (!ready || !pageId || !editor) return undefined
     if (skip) {
+      linkJumpPageRef.current = pageId
+      return undefined
+    }
+    if (!ready || !pageId || !editor) return undefined
+
+    // A link jump just finished here. Stay on the line it landed on, and remember
+    // that spot instead of going back to the one saved earlier.
+    const jumpedHere = linkJumpPageRef.current === pageId && didLastJumpLand()
+    linkJumpPageRef.current = null
+    if (jumpedHere) {
+      captureCurrentState({ immediate: true, force: true })
       return undefined
     }
 
@@ -272,19 +277,6 @@ export function useScrollRestoration({
       if (raf) {
         cancelAnimationFrame(raf)
         raf = null
-      }
-    }
-
-    // Offset 0 always fits, so there is nothing to wait on: apply it, restore the
-    // caret (contract: a saved offset of 0 carries no scroll info, so the caret
-    // wins), and finish immediately.
-    if (savedScrollTop <= 0) {
-      initialSurface.set(0)
-      restoreEditorSelection(saved.selection)
-      finish()
-      return () => {
-        cancelled = true
-        finish()
       }
     }
 
@@ -345,5 +337,15 @@ export function useScrollRestoration({
       cancelled = true
       finish()
     }
-  }, [pageId, ready, skip, editor, containerRef, isTouchOnly, mobileOwnsScroll, restoreEditorSelection])
+  }, [
+    pageId,
+    ready,
+    skip,
+    editor,
+    containerRef,
+    isTouchOnly,
+    mobileOwnsScroll,
+    captureCurrentState,
+    restoreEditorSelection,
+  ])
 }

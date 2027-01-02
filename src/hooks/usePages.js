@@ -13,7 +13,7 @@ import { usePageCrud } from './pages/usePageCrud'
 import { useSaveQueue } from './pages/useSaveQueue'
 import { SAVE_STATUS } from '../utils/saveStatus'
 import { useNavigationSelectionStore } from '../stores/navigationSelectionStore'
-import { showError } from '../stores/noticeStore'
+import { showError, showNotice } from '../stores/noticeStore'
 
 // How long the editor stays locked on resume while we check for edits made on
 // another device. Normally the check takes a fraction of a second; on a bad
@@ -388,6 +388,8 @@ export const usePages = (userId, getPostDeleteTarget = null) => {
         selection.activeSectionId === sectionId &&
         !nextPages.some((item) => item.id === selection.activePageId)
       ) {
+        // Deleted on another device while this list still showed it.
+        if (selection.activePageId) showNotice('That page no longer exists.')
         const firstPageId = nextPages[0]?.id ?? null
         if (firstPageId) {
           selectPage(selection.activeNotebookId, sectionId, firstPageId)

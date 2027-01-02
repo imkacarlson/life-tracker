@@ -1,6 +1,30 @@
 import { describe, it, expect } from 'vitest'
-import { normalizeContent, collectStoragePaths, sanitizeContentForSave } from '../contentHelpers'
+import {
+  normalizeContent,
+  collectStoragePaths,
+  sanitizeContentForSave,
+  withBlankLastLine,
+} from '../contentHelpers'
 import { EMPTY_DOC } from '../constants'
+
+describe('withBlankLastLine', () => {
+  const line = { type: 'paragraph' }
+  const list = { type: 'bulletList', content: [{ type: 'listItem', content: [line] }] }
+
+  it('adds an empty line after a list that ends the page', () => {
+    expect(withBlankLastLine({ type: 'doc', content: [line, list] }).content).toEqual([line, list, line])
+  })
+
+  it('leaves a page that ends in a line alone', () => {
+    const content = { type: 'doc', content: [list, line] }
+    expect(withBlankLastLine(content)).toBe(content)
+  })
+
+  it('leaves an empty page alone', () => {
+    expect(withBlankLastLine(EMPTY_DOC)).toBe(EMPTY_DOC)
+    expect(withBlankLastLine({ type: 'doc' })).toEqual({ type: 'doc' })
+  })
+})
 
 describe('normalizeContent', () => {
   it('returns EMPTY_DOC for null', () => {

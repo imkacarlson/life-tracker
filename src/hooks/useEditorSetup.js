@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import ListItem from '@tiptap/extension-list-item'
@@ -72,7 +72,7 @@ export const useEditorSetup = ({
   // pageId without a stale closure, while the effect only re-subscribes on
   // real session-identity changes (sessionKey change).
   const editorSessionRef = useRef(editorSession)
-  useEffect(() => {
+  useLayoutEffect(() => {
     editorSessionRef.current = editorSession
   }, [editorSession])
 
@@ -195,7 +195,9 @@ export const useEditorSetup = ({
   })
 
   // Autosave: read latest session via ref so we don't re-subscribe on autosaves.
-  useEffect(() => {
+  // A layout effect, so it is listening before AI Daily adds its list to a page
+  // that just opened.
+  useLayoutEffect(() => {
     if (!editor) return
     const handleUpdate = () => {
       const session = editorSessionRef.current
